@@ -58,7 +58,6 @@ const DA = {
   'Get in touch': 'Kontakt',
   'Secure card payments by Stripe': 'Sikker kortbetaling via Stripe',
   'Your basket': 'Din kurv',
-  '© {year} {shop}. All bouquets handmade to order.': '© {year} {shop}. Alle buketter er håndlavet efter bestilling.',
   'Prices in {code} are estimates. You will be charged {amount}.':
     'Priser i {code} er vejledende. Du bliver opkrævet {amount}.',
   'Added "{name}" to your basket': '"{name}" er lagt i kurven',
