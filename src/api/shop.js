@@ -101,6 +101,9 @@ async function decorateAll(rows) {
  * copy: visitors get an instant answer, and the server is asked again at most
  * once a minute. An admin change therefore shows in the shop within a minute.
  */
+/** Orders ship to Denmark only. */
+const SHIP_COUNTRY = 'Denmark';
+
 const EDGE_CACHE = { 'Cache-Control': 'public, max-age=0, s-maxage=60, stale-while-revalidate=86400' };
 
 /* ------------------------------------------------------------------ */
@@ -321,6 +324,16 @@ export function registerShopRoutes(router) {
     if (!name) return fail(res, 400, 'Please enter your name.');
     if (!isEmail(email)) return fail(res, 400, 'Please enter a valid email address.');
 
+    // The shop only delivers inside Denmark (abroad is arranged over WhatsApp),
+    // so the country is fixed here whatever the form sends.
+    const address = str(body.address, 300);
+    const city = str(body.city, 80);
+    const postcode = str(body.postcode, 20).replace(/^DK[-\s]?/i, '').replace(/\s/g, '');
+    const country = SHIP_COUNTRY;
+    if (!address) return fail(res, 400, 'Please enter your street address.');
+    if (!/^\d{4}$/.test(postcode)) return fail(res, 400, 'Please enter a Danish postcode (4 digits).');
+    if (!city) return fail(res, 400, 'Please enter your city.');
+
     const priced = await priceCart(body.items, str(body.coupon, 40));
     if (!priced.lines.length) return fail(res, 400, 'Your basket is empty.');
 
@@ -349,15 +362,13 @@ export function registerShopRoutes(router) {
           await tx.run(
             `INSERT INTO customers(email, name, phone, address, city, postcode, country, created_at)
              VALUES(?,?,?,?,?,?,?,?) ON CONFLICT (email) DO NOTHING`,
-            [email, name, str(body.phone, 40), str(body.address, 300), str(body.city, 80),
-              str(body.postcode, 20), str(body.country, 80), t]
+            [email, name, str(body.phone, 40), address, city, postcode, country, t]
           );
           customer = await tx.get('SELECT * FROM customers WHERE email = ?', [email]);
         } else {
           await tx.run(
             'UPDATE customers SET name=?, phone=?, address=?, city=?, postcode=?, country=? WHERE id=?',
-            [name, str(body.phone, 40), str(body.address, 300), str(body.city, 80),
-              str(body.postcode, 20), str(body.country, 80), customer.id]
+            [name, str(body.phone, 40), address, city, postcode, country, customer.id]
           );
         }
 
@@ -368,8 +379,7 @@ export function registerShopRoutes(router) {
             ship_postcode, ship_country, subtotal, discount, shipping, total, cost_total,
             coupon_code, status, payment_method, payment_status, note, created_at, updated_at)
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,'unpaid',?,?,?) RETURNING id`,
-          [temp, customer.id, name, email, str(body.phone, 40), str(body.address, 300),
-            str(body.city, 80), str(body.postcode, 20), str(body.country, 80),
+          [temp, customer.id, name, email, str(body.phone, 40), address, city, postcode, country,
             priced.subtotal, priced.discount, priced.shipping, priced.total, priced.cost_total,
             priced.coupon?.code ?? null, payment, str(body.note, 500), t, t]
         );

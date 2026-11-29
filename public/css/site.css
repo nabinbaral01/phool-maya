@@ -950,3 +950,11 @@ footer::before {
 @media (max-width: 720px) {
   .nav > .logo, .nav-right { position: relative; z-index: 56; }
 }
+
+/* Checkout: country is fixed to Denmark, with a note for buyers abroad */
+#coCountry:disabled { opacity: 1; color: var(--mocha); cursor: default; background-image: none; }
+.ship-abroad {
+  margin-top: 8px; padding: 10px 12px; border-radius: 10px;
+  background: var(--rose-light); color: var(--heading); font-size: 13px; line-height: 1.5;
+}
+.ship-abroad a { color: var(--rose-deep); font-weight: 800; text-decoration: underline; }

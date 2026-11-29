@@ -1253,6 +1253,19 @@ const PAYMENT_LABELS = {
   card: ['Card on delivery', 'Card machine brought to your door']
 };
 
+/**
+ * Under the fixed "Denmark" country: shoppers abroad are pointed to WhatsApp,
+ * since shipping out of Denmark costs more than the shop's flat fee covers.
+ * The number comes from the shop's phone setting.
+ */
+function shipAbroadNote() {
+  const digits = String(state.settings.phone || '').replace(/\D/g, '');
+  const link = digits.length >= 8
+    ? `<a href="https://wa.me/${digits}" target="_blank" rel="noopener">${t('message us on WhatsApp')}</a>`
+    : t('message us on WhatsApp');
+  return t('We deliver within Denmark only. If you are buying from another country, please {link}.', { link });
+}
+
 /** The "Your order" box: items, subtotal, discount, shipping and total. */
 function orderSummary(p, title = 'Your order') {
   return `
@@ -1298,11 +1311,15 @@ async function pageCheckout() {
           <div class="form-grid">
             <div class="form-row"><label for="coName">${t('Full name *')}</label><input id="coName" required maxlength="120" autocomplete="name"></div>
             <div class="form-row"><label for="coEmail">${t('Email *')}</label><input id="coEmail" type="email" required maxlength="160" autocomplete="email"></div>
-            <div class="form-row"><label for="coPhone">${t('Phone')}</label><input id="coPhone" maxlength="40" autocomplete="tel"></div>
-            <div class="form-row"><label for="coCity">${t('City')}</label><input id="coCity" maxlength="80" autocomplete="address-level2"></div>
-            <div class="form-row full"><label for="coAddress">${t('Street address')}</label><input id="coAddress" maxlength="300" autocomplete="street-address"></div>
-            <div class="form-row"><label for="coPost">${t('Postcode')}</label><input id="coPost" maxlength="20" autocomplete="postal-code"></div>
-            <div class="form-row"><label for="coCountry">${t('Country')}</label><input id="coCountry" maxlength="80" autocomplete="country-name"></div>
+            <div class="form-row full"><label for="coPhone">${t('Phone')}</label><input id="coPhone" maxlength="40" autocomplete="tel" inputmode="tel"></div>
+            <div class="form-row full"><label for="coAddress">${t('Street address *')}</label><input id="coAddress" required maxlength="300" autocomplete="street-address"></div>
+            <div class="form-row"><label for="coPost">${t('Postcode *')}</label><input id="coPost" required maxlength="4"
+              inputmode="numeric" pattern="[0-9]{4}" placeholder="8000" title="${t('A Danish postcode has 4 digits.')}" autocomplete="postal-code"></div>
+            <div class="form-row"><label for="coCity">${t('City *')}</label><input id="coCity" required maxlength="80" autocomplete="address-level2"></div>
+            <div class="form-row full"><label for="coCountry">${t('Country')}</label>
+              <!-- Delivery is inside Denmark only; abroad is arranged over WhatsApp. -->
+              <select id="coCountry" disabled><option value="DK" selected>${t('Denmark')}</option></select>
+              <div class="ship-abroad">${shipAbroadNote()}</div></div>
             <div class="form-row full"><label for="coNote">${t('Gift note or delivery instructions')}</label>
               <textarea id="coNote" maxlength="500" placeholder="${t('Anything we should know?')}"></textarea></div>
           </div>
@@ -1353,7 +1370,7 @@ async function pageCheckout() {
         body: JSON.stringify({
           name: $('#coName').value, email: $('#coEmail').value, phone: $('#coPhone').value,
           address: $('#coAddress').value, city: $('#coCity').value, postcode: $('#coPost').value,
-          country: $('#coCountry').value, note: $('#coNote').value,
+          country: 'Denmark', note: $('#coNote').value,
           payment_method: $('input[name=pay]:checked')?.value,
           coupon: state.coupon,
           items: state.cart.map((i) => ({ id: i.id, qty: i.qty }))
