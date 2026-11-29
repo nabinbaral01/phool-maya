@@ -355,6 +355,9 @@ function skeletonGrid(n = 4) {
 async function pageHome() {
   const s = state.settings;
   const heroArt = bouquetSVG(7, 'rose', 5, 400, 400);
+  // Phones hide the hero photo (CSS); a lazy image that is never shown is
+  // never downloaded, so only big screens fetch it straight away.
+  const phone = window.matchMedia('(max-width: 720px)').matches;
 
   $('#app').innerHTML = `
     <section class="hero">
@@ -374,7 +377,7 @@ async function pageHome() {
             ${state.hero_slides.map((sl, i) => `
               <figure class="hero-slide ${i === 0 ? 'on' : ''}" data-slide="${i}"
                       aria-hidden="${i === 0 ? 'false' : 'true'}">
-                ${photo(sl.image_url, { alt: sl.caption || t('Handmade bouquet'), slot: 'hero', lazy: i > 0 })}
+                ${photo(sl.image_url, { alt: sl.caption || t('Handmade bouquet'), slot: 'hero', lazy: i > 0 || phone })}
                 ${sl.caption ? `<figcaption>${esc(sl.caption)}</figcaption>` : ''}
               </figure>`).join('')}
             ${state.hero_slides.length > 1 ? `
@@ -605,7 +608,9 @@ function mountHeroSlider() {
     const img = fig.querySelector('img');
     if (img.complete && img.naturalWidth === 0) queueMicrotask(() => drop(fig));
     else img.addEventListener('error', () => drop(fig), { once: true });
-    img.loading = 'eager'; // find broken files now, not when their turn comes
+    // Find broken files now, not when their turn comes. Not on phones, where
+    // the slideshow is hidden and its photos should not download at all.
+    if (!window.matchMedia('(max-width: 720px)').matches) img.loading = 'eager';
   }
 
   const show = (next) => {
@@ -1746,7 +1751,14 @@ function paintChrome() {
   paintCurrencyPicker();
   // Uploaded logo from Settings; the bundled placeholder otherwise.
   const logoImg = $('.logo-mark img');
-  if (logoImg) logoImg.src = s.logo_url || '/img/logo.svg';
+  if (logoImg) {
+    const url = s.logo_url || '/img/logo.svg';
+    // The mark shows at about 40px, so ask for a small copy, not the upload.
+    if (canOptimise(url)) {
+      logoImg.dataset.orig = url;
+      logoImg.src = resized(url, 96);
+    } else logoImg.src = url;
+  }
   $('#footBrand').textContent = s.shop_name;
   $('#footAbout').textContent = t(s.about);
   $('#footEmail').innerHTML = icon('mail', { size: 15 }) + ' ' + esc(s.email);
