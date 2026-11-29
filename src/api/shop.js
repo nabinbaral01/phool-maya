@@ -7,7 +7,7 @@
 import { all, get, run, transaction, getSettings, nowISO, productImages } from '../db.js';
 import { ok, fail, readBody, readRawBody, str, intOr, isEmail } from '../lib/http.js';
 import { visitorKey } from '../auth.js';
-import { getRates, visitorCountry } from '../currency.js';
+import { getRates } from '../currency.js';
 import { stripeEnabled, createCheckoutSession, retrieveSession, verifyWebhook } from '../stripe.js';
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -75,11 +75,33 @@ async function ratingFor(productId) {
   return { rating: r?.avg ?? 5, review_count: r?.n ?? 0 };
 }
 
+const shape = (p, rating) => ({ ...p, images: productImages(p), ...rating, in_stock: p.stock > 0 });
+
 async function decorate(p) {
-  return { ...p, images: productImages(p), ...(await ratingFor(p.id)), in_stock: p.stock > 0 };
+  return shape(p, await ratingFor(p.id));
 }
 
-const decorateAll = (rows) => Promise.all(rows.map(decorate));
+/** Ratings for a whole list in one query, rather than one round trip per product. */
+async function decorateAll(rows) {
+  if (!rows.length) return [];
+  const stats = await all(
+    `SELECT product_id, ROUND(AVG(rating)::numeric, 1)::float8 AS avg, COUNT(*)::int AS n
+     FROM reviews WHERE status = 'approved' AND product_id = ANY(?::int[]) GROUP BY product_id`,
+    [rows.map((p) => p.id)]
+  );
+  const byId = new Map(stats.map((r) => [r.product_id, r]));
+  return rows.map((p) => {
+    const r = byId.get(p.id);
+    return shape(p, { rating: r?.avg ?? 5, review_count: r?.n ?? 0 });
+  });
+}
+
+/*
+ * Catalogue reads are the same for every visitor, so Vercel's edge keeps a
+ * copy: visitors get an instant answer, and the server is asked again at most
+ * once a minute. An admin change therefore shows in the shop within a minute.
+ */
+const EDGE_CACHE = { 'Cache-Control': 'public, max-age=0, s-maxage=60, stale-while-revalidate=86400' };
 
 /* ------------------------------------------------------------------ */
 /* Pricing                                                             */
@@ -128,6 +150,7 @@ export async function priceCart(items, couponCode) {
       palette: p.palette,
       seed: p.seed,
       bloom_count: p.bloom_count,
+      image_url: p.image_url || '',
       unit_price: p.price,
       unit_cost: p.cost,
       qty: capped,
@@ -191,7 +214,8 @@ export function registerShopRoutes(router) {
         product_trust: lines(s.product_trust),
         currency_code: String(s.currency_code || 'USD').toUpperCase()
       },
-      visitor_country: visitorCountry(req),
+      // No visitor country here: this reply is shared by every visitor through
+      // the edge cache. The browser works out its own currency instead.
       hero_slides: heroSlides,
       categories,
       faqs,
@@ -201,7 +225,7 @@ export function registerShopRoutes(router) {
         sold: soldCount.c,
         rating: avgRating?.a || 5
       }
-    });
+    }, EDGE_CACHE);
   });
 
   /* --- catalogue --- */
@@ -209,7 +233,9 @@ export function registerShopRoutes(router) {
   router.get('/api/shop/rates', async (req, res) => {
     const s = await getSettings();
     const base = String(s.currency_code || 'USD').toUpperCase();
-    ok(res, { base, rates: await getRates(base) });
+    // Exchange rates move slowly; an hour at the edge is plenty fresh.
+    ok(res, { base, rates: await getRates(base) },
+      { 'Cache-Control': 'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400' });
   });
 
   router.get('/api/products', async (req, res) => {
@@ -248,7 +274,7 @@ export function registerShopRoutes(router) {
       args
     );
 
-    ok(res, { products: await decorateAll(rows), total: total.c, limit, offset });
+    ok(res, { products: await decorateAll(rows), total: total.c, limit, offset }, EDGE_CACHE);
   });
 
   router.get('/api/products/:slug', async (req, res, { params }) => {
@@ -276,7 +302,7 @@ export function registerShopRoutes(router) {
       product: await decorate(p),
       reviews,
       related: await decorateAll(related)
-    });
+    }, EDGE_CACHE);
   });
 
   /* --- cart + coupon --- */
@@ -312,7 +338,7 @@ export function registerShopRoutes(router) {
         for (const l of priced.lines) {
           const cur = await tx.get('SELECT stock, name FROM products WHERE id = ? FOR UPDATE', [l.product_id]);
           if (!cur || cur.stock < l.qty) {
-            const err = new Error(`Sorry — ${cur?.name || 'an item'} sold out while you were checking out.`);
+            const err = new Error(`Sorry, ${cur?.name || 'an item'} sold out while you were checking out.`);
             err.status = 409;
             throw err;
           }
@@ -467,7 +493,7 @@ export function registerShopRoutes(router) {
         await markOrderPaid(orderNo, `Paid by card via Stripe (${session.payment_intent || session.id})`);
       } else if (event.type === 'checkout.session.expired' ||
                  event.type === 'checkout.session.async_payment_failed') {
-        await releaseUnpaidOrder(orderNo, 'Card payment not completed — order released');
+        await releaseUnpaidOrder(orderNo, 'Card payment not completed, so the order was released');
       }
     }
     ok(res, { received: true });
@@ -543,7 +569,7 @@ export function registerShopRoutes(router) {
       return fail(res, 400, 'Please fill in your name, a valid email, and a message.');
     await run('INSERT INTO messages(name, email, subject, body, status, created_at) VALUES(?,?,?,?,?,?)',
       [name, email, str(b.subject, 160), message, 'new', nowISO()]);
-    ok(res, { message: 'Message sent — we reply within one working day.' });
+    ok(res, { message: 'Message sent. We reply within one working day.' });
   });
 
   /* --- lightweight first-party analytics --- */

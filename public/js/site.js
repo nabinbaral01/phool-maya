@@ -6,6 +6,7 @@
  */
 import { bouquetSVG } from './bouquet.js';
 import { icon, iconOrText } from './icons.js';
+import { t, lang, setLang, locale, LANGS } from './i18n.js';
 
 /* ------------------------------------------------------------------ */
 /* Utilities                                                           */
@@ -82,7 +83,7 @@ function initCurrency(ratesData) {
 
 /** Amount in the shop's own currency, exactly as it will be charged. */
 const baseMoney = (n) =>
-  `${state.settings.currency || '$'}${Number(n || 0).toLocaleString(undefined, {
+  `${state.settings.currency || '$'}${Number(n || 0).toLocaleString(locale(), {
     minimumFractionDigits: 2, maximumFractionDigits: 2
   })}`;
 
@@ -90,7 +91,7 @@ const money = (n) => {
   if (fx.code === fx.base) return baseMoney(n);
   const v = Number(n || 0) * fx.rate;
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat(locale(), {
       style: 'currency', currency: fx.code, currencyDisplay: 'narrowSymbol',
       // Large-unit currencies (NPR, INR, JPY…) read better without paise/cents.
       minimumFractionDigits: fx.rate >= 10 ? 0 : 2, maximumFractionDigits: fx.rate >= 10 ? 0 : 2
@@ -102,8 +103,8 @@ const money = (n) => {
 
 /** Shown at checkout when prices are converted, so nobody is surprised by the charge. */
 const chargeNote = (total) => fx.code === fx.base ? '' :
-  `<p class="muted fx-note">Prices in ${esc(fx.code)} are estimates. You will be charged
-   <strong>${baseMoney(total)} ${esc(fx.base)}</strong>.</p>`;
+  `<p class="muted fx-note">${t('Prices in {code} are estimates. You will be charged {amount}.', {
+    code: esc(fx.code), amount: `<strong>${baseMoney(total)} ${esc(fx.base)}</strong>` })}</p>`;
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -112,7 +113,9 @@ async function api(path, options = {}) {
   });
   const isJSON = (res.headers.get('content-type') || '').includes('json');
   const data = isJSON ? await res.json() : null;
-  if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
+  if (!res.ok) throw new Error(t(data?.error) || t('Request failed ({status})', { status: res.status }));
+  // Server messages are written in English; show them in the visitor's language.
+  if (data && typeof data.message === 'string') data.message = t(data.message);
   return data;
 }
 
@@ -140,10 +143,59 @@ const bouquet = (p) =>
   `<svg viewBox="0 0 ${ART} ${ART}" role="img" aria-label="${esc(p.name)}">${
     bouquetSVG(p.seed, p.palette, p.bloom_count, ART, ART)}</svg>`;
 
-const productArt = (p) =>
-  p.image_url
-    ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" loading="lazy">`
-    : bouquet(p);
+/* ------------------------------------------------------------------ */
+/* Photos: served resized                                              */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Uploaded photos are straight off a phone, 3–4 MB each. Vercel's image
+ * service hands out a resized WebP/AVIF copy instead, a few dozen KB at card
+ * size. Widths must be ones listed under "images.sizes" in vercel.json.
+ */
+const IMG_WIDTHS = [96, 160, 320, 480, 640, 960, 1280, 1920];
+const OPTIMISABLE = /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\//i;
+const canOptimise = (url) =>
+  OPTIMISABLE.test(url) && !/^(localhost|127\.|\[::1\])/.test(location.hostname);
+const resized = (url, w) => `/_vercel/image?url=${encodeURIComponent(url)}&w=${w}&q=75`;
+
+/** Typical rendered width of each photo slot, for the browser to pick a size. */
+const SLOT = {
+  card: '(max-width: 720px) 50vw, 290px',
+  tile: '240px',
+  thumb: '80px',
+  page: '(max-width: 900px) 100vw, 560px',
+  quick: '(max-width: 720px) 100vw, 430px',
+  hero: '(max-width: 900px) 90vw, 520px'
+};
+
+/**
+ * An <img> for an uploaded photo. `data-orig` keeps the full-size address so
+ * a failed resize falls back to it (see the error listener below).
+ */
+function photo(url, { alt = '', slot = 'card', lazy = true, extra = '' } = {}) {
+  if (!url) return '';
+  const attrs = `alt="${esc(alt)}" decoding="async" ${lazy ? 'loading="lazy"' : 'fetchpriority="high"'} ${extra}`;
+  if (!canOptimise(url)) return `<img src="${esc(url)}" ${attrs}>`;
+  const srcset = IMG_WIDTHS.filter((w) => w <= 1920).map((w) => `${resized(url, w)} ${w}w`).join(', ');
+  return `<img src="${resized(url, 640)}" srcset="${srcset}" sizes="${SLOT[slot] || SLOT.card}"
+    data-orig="${esc(url)}" ${attrs}>`;
+}
+
+// If the image service cannot deliver (for example when testing a copy of the
+// site outside Vercel), show the original file rather than a broken picture.
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (img?.tagName !== 'IMG' || !img.dataset.orig || img.dataset.fellBack) return;
+  img.dataset.fellBack = '1';
+  // Handled: other listeners (the hero drops broken slides) only hear about it
+  // if the original file fails too.
+  e.stopPropagation();
+  img.removeAttribute('srcset');
+  img.src = img.dataset.orig;
+}, true);
+
+const productArt = (p, slot = 'card', lazy = true) =>
+  p.image_url ? photo(p.image_url, { alt: p.name, slot, lazy }) : bouquet(p);
 
 const stars = (n) => '★★★★★'.slice(0, Math.round(n)) + '☆☆☆☆☆'.slice(0, 5 - Math.round(n));
 
@@ -163,7 +215,7 @@ function saveCart() {
   try {
     localStorage.setItem(CART_KEY, JSON.stringify(state.cart));
     localStorage.setItem('fb_coupon', state.coupon);
-  } catch { /* private mode — basket simply won't persist */ }
+  } catch { /* private mode: the basket simply won't persist */ }
   const count = state.cart.reduce((s, i) => s + i.qty, 0);
   const badge = $('#cartCount');
   badge.textContent = count;
@@ -178,7 +230,7 @@ function addToCart(product, qty = 1) {
     slug: product.slug, image_url: product.image_url });
   saveCart();
   track('add_to_cart', { product_id: product.id });
-  toast(`Added "${product.name}" to your basket`);
+  toast(t('Added "{name}" to your basket', { name: product.name }));
   refreshCart();
 }
 
@@ -201,12 +253,19 @@ async function priceCart() {
     // Reconcile anything the server rejected (sold out, price changed).
     for (const line of state.pricing.lines) {
       const local = state.cart.find((i) => i.id === line.product_id);
-      if (local) { local.qty = line.qty; local.price = line.unit_price; }
+      if (local) {
+        local.qty = line.qty;
+        local.price = line.unit_price;
+        // The basket may predate the product's photo (or a photo change), so
+        // always take the current one from the server.
+        local.image_url = line.image_url || '';
+        local.name = line.name;
+      }
     }
     const keep = new Set(state.pricing.lines.map((l) => l.product_id));
     state.cart = state.cart.filter((i) => keep.has(i.id));
     saveCart();
-    if (state.pricing.problems?.length) toast(state.pricing.problems[0], 'error');
+    if (state.pricing.problems?.length) toast(t(state.pricing.problems[0]), 'error');
     return state.pricing;
   } catch (err) {
     toast(err.message, 'error');
@@ -221,49 +280,63 @@ async function refreshCart() {
   if (!state.cart.length) {
     body.innerHTML = `<div class="empty-state">
       <div class="e-ico">${icon('basket', { size: 42, stroke: 1.4 })}</div>
-      <p>Your basket is empty.</p>
-      <p style="margin-top:14px"><a href="/shop" data-link class="btn btn-primary btn-sm">Browse bouquets</a></p>
+      <p>${t('Your basket is empty.')}</p>
+      <p style="margin-top:14px"><a href="/shop" data-link class="btn btn-primary btn-sm">${t('Browse bouquets')}</a></p>
     </div>`;
     foot.hidden = true;
     return;
   }
 
-  body.innerHTML = state.cart.map((i) => `
-    <div class="cart-item">
-      <div class="thumb">${productArt(i)}</div>
-      <div class="ci-body">
-        <div class="ci-name">${esc(i.name)}</div>
-        <div class="ci-price">${money(i.price)} each</div>
-        <div class="ci-actions">
-          <div class="mini-qty">
-            <button data-qty="${i.id}" data-delta="-1" aria-label="Decrease">−</button>
-            <span>${i.qty}</span>
-            <button data-qty="${i.id}" data-delta="1" aria-label="Increase">+</button>
+  const paintLines = () => {
+    body.innerHTML = state.cart.map((i) => `
+      <div class="cart-item">
+        <div class="thumb">${productArt(i, 'thumb')}</div>
+        <div class="ci-body">
+          <div class="ci-name">${esc(i.name)}</div>
+          <div class="ci-price">${t('{price} each', { price: money(i.price) })}</div>
+          <div class="ci-actions">
+            <div class="mini-qty">
+              <button data-qty="${i.id}" data-delta="-1" aria-label="${t('Decrease')}">−</button>
+              <span>${i.qty}</span>
+              <button data-qty="${i.id}" data-delta="1" aria-label="${t('Increase')}">+</button>
+            </div>
+            <button class="link-danger" data-remove="${i.id}">${t('Remove')}</button>
           </div>
-          <button class="link-danger" data-remove="${i.id}">Remove</button>
         </div>
-      </div>
-      <div style="font-weight:800">${money(i.price * i.qty)}</div>
-    </div>`).join('');
+        <div style="font-weight:800">${money(i.price * i.qty)}</div>
+      </div>`).join('');
+  };
+  paintLines();
 
   const p = await priceCart();
   if (!p) { foot.hidden = true; return; }
+  // Pricing brings current photos, names and quantities; repaint with them.
+  if (!state.cart.length) return refreshCart();
+  paintLines();
 
   foot.hidden = false;
   foot.innerHTML = `
     <div class="coupon-row">
-      <input id="couponInput" placeholder="Discount code" value="${esc(state.coupon)}">
-      <button class="btn btn-outline btn-sm" id="couponApply">Apply</button>
+      <input id="couponInput" placeholder="${t('Discount code')}" value="${esc(state.coupon)}">
+      <button class="btn btn-outline btn-sm" id="couponApply">${t('Apply')}</button>
     </div>
-    ${p.coupon_error ? `<div class="form-err" style="margin-bottom:10px">${esc(p.coupon_error)}</div>` : ''}
-    <div class="line-row"><span>Subtotal</span><span>${money(p.subtotal)}</span></div>
-    ${p.discount > 0 ? `<div class="line-row" style="color:var(--sage-deep)"><span>Discount ${esc(p.coupon?.code || '')}</span><span>−${money(p.discount)}</span></div>` : ''}
-    <div class="line-row"><span>Shipping</span><span>${p.shipping === 0 ? 'Free' : money(p.shipping)}</span></div>
+    ${p.coupon_error ? `<div class="form-err" style="margin-bottom:10px">${esc(t(p.coupon_error))}</div>` : ''}
+    ${totalsRows(p)}
     ${p.shipping > 0 && p.free_shipping_over > 0
-      ? `<div class="line-row muted" style="font-size:12.5px"><span>Spend ${money(p.free_shipping_over - p.subtotal)} more for free shipping</span><span></span></div>` : ''}
-    <div class="line-row total"><span>Total</span><span>${money(p.total)}</span></div>
+      ? `<div class="line-row muted" style="font-size:12.5px"><span>${t('Spend {amount} more for free shipping',
+          { amount: money(p.free_shipping_over - p.subtotal) })}</span><span></span></div>` : ''}
+    <div class="line-row total"><span>${t('Total')}</span><span>${money(p.total)}</span></div>
     ${chargeNote(p.total)}
-    <a href="/checkout" data-link class="btn btn-primary btn-block">Checkout</a>`;
+    <a href="/checkout" data-link class="btn btn-primary btn-block">${t('Go to checkout')}</a>`;
+}
+
+/** Subtotal, discount and shipping rows, shared by the basket and checkout. */
+function totalsRows(p) {
+  return `
+    <div class="line-row"><span>${t('Subtotal')}</span><span>${money(p.subtotal)}</span></div>
+    ${p.discount > 0 ? `<div class="line-row" style="color:var(--sage-deep)"><span>${
+      t('Discount {code}', { code: esc(p.coupon?.code || '') })}</span><span>−${money(p.discount)}</span></div>` : ''}
+    <div class="line-row"><span>${t('Shipping')}</span><span>${p.shipping === 0 ? t('Free') : money(p.shipping)}</span></div>`;
 }
 
 const openCart = () => { $('#cartDrawer').classList.add('open'); $('#scrim').classList.add('show'); refreshCart(); };
@@ -286,30 +359,29 @@ async function pageHome() {
   $('#app').innerHTML = `
     <section class="hero">
       <div>
-        <span class="eyebrow">Handmade · Never wilts</span>
-        <h1>${esc(s.hero_title)}</h1>
+        <span class="eyebrow">${t('Handmade · Never wilts')}</span>
+        <h1>${esc(t(s.hero_title))}</h1>
         <div class="btn-row">
-          <a href="/shop" data-link class="btn btn-primary">Shop bouquets</a>
-          <a href="/shop?category=diy-kits" data-link class="btn btn-outline">Try a DIY kit</a>
+          <a href="/shop" data-link class="btn btn-primary">${t('Shop bouquets')}</a>
+          <a href="/shop?category=diy-kits" data-link class="btn btn-outline">${t('Try a DIY kit')}</a>
         </div>
       </div>
       <div class="hero-art">
         <div class="hero-blob"></div>
         ${state.hero_slides?.length ? `
           <div class="hero-slider" id="heroSlider" tabindex="0"
-               aria-roledescription="carousel" aria-label="Bouquet photos">
+               aria-roledescription="carousel" aria-label="${t('Bouquet photos')}">
             ${state.hero_slides.map((sl, i) => `
               <figure class="hero-slide ${i === 0 ? 'on' : ''}" data-slide="${i}"
                       aria-hidden="${i === 0 ? 'false' : 'true'}">
-                <img src="${esc(sl.image_url)}" alt="${esc(sl.caption || 'Handmade bouquet')}"
-                     ${i === 0 ? '' : 'loading="lazy"'}>
+                ${photo(sl.image_url, { alt: sl.caption || t('Handmade bouquet'), slot: 'hero', lazy: i > 0 })}
                 ${sl.caption ? `<figcaption>${esc(sl.caption)}</figcaption>` : ''}
               </figure>`).join('')}
             ${state.hero_slides.length > 1 ? `
-              <div class="hero-dots" role="tablist" aria-label="Choose a photo">
+              <div class="hero-dots" role="tablist" aria-label="${t('Choose a photo')}">
                 ${state.hero_slides.map((_, i) => `
                   <button role="tab" data-dot="${i}" class="${i === 0 ? 'on' : ''}"
-                          aria-selected="${i === 0}" aria-label="Photo ${i + 1}"></button>`).join('')}
+                          aria-selected="${i === 0}" aria-label="${t('Photo {n}', { n: i + 1 })}"></button>`).join('')}
               </div>` : ''}
           </div>`
         : `<svg viewBox="0 0 400 400" aria-hidden="true">${heroArt}</svg>`}
@@ -321,7 +393,7 @@ async function pageHome() {
         ${state.categories.map((c) => `
           <a href="/shop?category=${encodeURIComponent(c.slug)}" data-link class="chip">
             <span class="chip-ico" style="background:${esc(c.color)}">${
-              iconOrText(c.icon, { size: 16 })}</span>${esc(c.name)}
+              iconOrText(c.icon, { size: 16 })}</span>${esc(t(c.name))}
           </a>`).join('')}
       </div>
     </section>
@@ -329,16 +401,16 @@ async function pageHome() {
     <section class="gallery-section">
       <div class="section-head gallery-head">
         <div>
-          <h2>Straight from the worktable</h2>
-          <p>Every bouquet we have made lately. Tap one to buy it.</p>
+          <h2>${t('Straight from the worktable')}</h2>
+          <p>${t('Every bouquet we have made lately. Tap one to buy it.')}</p>
         </div>
         <div class="gallery-controls">
-          <button class="icon-btn" id="galleryPrev" aria-label="Scroll left">
+          <button class="icon-btn" id="galleryPrev" aria-label="${t('Scroll left')}">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="m15 18-6-6 6-6"/></svg>
           </button>
-          <button class="icon-btn" id="galleryNext" aria-label="Scroll right">
+          <button class="icon-btn" id="galleryNext" aria-label="${t('Scroll right')}">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="m9 18 6-6-6-6"/></svg>
@@ -346,92 +418,93 @@ async function pageHome() {
         </div>
       </div>
       <div class="gallery-strip" id="galleryStrip" tabindex="0"
-           aria-label="Bouquet photos — scroll or drag to browse"></div>
+           aria-label="${t('Bouquet photos. Scroll or drag to browse.')}"></div>
     </section>
 
     <section class="section" id="shop">
       <div class="section-head">
         <div>
-          <h2>Best-loved bouquets</h2>
+          <h2>${t('Best-loved bouquets')}</h2>
         </div>
-        <a href="/shop" data-link class="see-all">Shop all bouquets →</a>
+        <a href="/shop" data-link class="see-all">${t('Shop all bouquets →')}</a>
       </div>
       <div id="featuredGrid">${skeletonGrid(4)}</div>
     </section>
 
-    <section class="section">
+    <section class="section cv">
       <div class="why">
         <div class="why-item">
           <div class="why-ico" style="background:#DCF0D8;color:#1B6B23">${icon('handmade', { size: 24 })}</div>
-          <h3>Twisted with care</h3>
-          <p>No factories, no moulds — every petal is looped by hand by our small team, so no two bouquets are ever quite the same.</p>
+          <h3>${t('Twisted with care')}</h3>
+          <p>${t('No factories, no moulds. Every petal is looped by hand by our small team, so no two bouquets are ever quite the same.')}</p>
         </div>
         <div class="why-item">
           <div class="why-ico" style="background:#DCEAD8;color:#4E7343">${icon('leaf', { size: 24 })}</div>
-          <h3>Allergy-free &amp; pet-safe</h3>
-          <p>No pollen, no water, no wilting leaves on the floor. Just soft, fuzzy colour that's safe around kids and curious pets.</p>
+          <h3>${esc(t('Allergy-free & pet-safe'))}</h3>
+          <p>${esc(t("No pollen, no water, no wilting leaves on the floor. Just soft, fuzzy colour that's safe around kids and curious pets."))}</p>
         </div>
         <div class="why-item">
           <div class="why-ico" style="background:#F6E3C0;color:#8A6320">${icon('infinity', { size: 24 })}</div>
-          <h3>Built to outlast the moment</h3>
-          <p>A real bouquet fades in a week. Yours will still be on the shelf next year — and the one after that.</p>
+          <h3>${t('Built to outlast the moment')}</h3>
+          <p>${t('A real bouquet fades in a week. Yours will still be on the shelf next year, and the year after that.')}</p>
         </div>
       </div>
     </section>
 
-    <section class="section">
+    <section class="section cv">
       <div class="promo">
         <div>
-          <h2>Prefer to twist your own?</h2>
-          <p>Our DIY kits come with pre-cut pipe cleaners, a printed pattern card, and everything you need to shape your first bouquet in an evening — no experience needed.</p>
-          <a href="/shop?category=diy-kits" data-link class="btn btn-primary">Shop DIY kits</a>
+          <h2>${t('Prefer to twist your own?')}</h2>
+          <p>${t('Our DIY kits come with pre-cut pipe cleaners, a printed pattern card, and everything you need to shape your first bouquet in an evening. No experience needed.')}</p>
+          <a href="/shop?category=diy-kits" data-link class="btn btn-primary">${t('Shop DIY kits')}</a>
         </div>
         <svg viewBox="0 0 400 280" style="width:100%;max-width:420px;justify-self:center" aria-hidden="true">${
           bouquetSVG(21, 'sage', 4, 400, 280)}</svg>
       </div>
     </section>
 
-    <section class="section">
+    <section class="section cv">
       <div class="section-head">
-        <div><h2>What our flower-people say</h2><p>Real words from real inboxes.</p></div>
+        <div><h2>${t('What our flower-people say')}</h2><p>${t('Real words from real inboxes.')}</p></div>
       </div>
       <div class="testi-grid">
-        ${state.testimonials.slice(0, 3).map((t) => {
-          const initials = t.name.split(' ').map((w) => w[0]).join('').slice(0, 2);
+        ${state.testimonials.slice(0, 3).map((r) => {
+          const initials = r.name.split(' ').map((w) => w[0]).join('').slice(0, 2);
           const colors = ['#2E9B3E', '#A8D3A0', '#1B6B23', '#6DBB72'];
           return `<div class="testi-card">
-            <div class="stars">${stars(t.rating)}</div>
-            <p>"${esc(t.body)}"</p>
+            <div class="stars">${stars(r.rating)}</div>
+            <p>"${esc(r.body)}"</p>
             <div class="testi-who">
-              <div class="avatar" style="background:${colors[t.name.length % colors.length]}">${esc(initials)}</div>
-              <div><div class="name">${esc(t.name)}</div><div class="loc">${esc(t.location || '')}</div></div>
+              <div class="avatar" style="background:${colors[r.name.length % colors.length]}">${esc(initials)}</div>
+              <div><div class="name">${esc(r.name)}</div><div class="loc">${esc(r.location || '')}</div></div>
             </div>
           </div>`;
-        }).join('') || '<p class="muted">No reviews yet — yours could be the first.</p>'}
+        }).join('') || `<p class="muted">${t('No reviews yet. Yours could be the first.')}</p>`}
       </div>
     </section>
 
-    <section class="section" id="faq">
+    <section class="section cv" id="faq">
       <div class="section-head" style="justify-content:center;text-align:center;flex-direction:column;align-items:center">
-        <h2>Questions, answered</h2>
-        <p>Can't find what you need? <a href="/contact" data-link style="color:var(--rose-deep);font-weight:700;text-decoration:underline">Message us</a> — we reply within a day.</p>
+        <h2>${t('Questions, answered')}</h2>
+        <p>${esc(t("Can't find what you need? {link} and we'll reply within a day.")).replace('{link}',
+          `<a href="/contact" data-link style="color:var(--rose-deep);font-weight:700;text-decoration:underline">${t('Message us')}</a>`)}</p>
       </div>
       <div class="faq-wrap">
         ${state.faqs.map((f) => `
           <div class="faq-item">
-            <button class="faq-q" aria-expanded="false"><span>${esc(f.question)}</span><span class="plus">+</span></button>
-            <div class="faq-a"><div class="faq-a-inner">${esc(f.answer)}</div></div>
+            <button class="faq-q" aria-expanded="false"><span>${esc(t(f.question))}</span><span class="plus">+</span></button>
+            <div class="faq-a"><div class="faq-a-inner">${esc(t(f.answer))}</div></div>
           </div>`).join('')}
       </div>
     </section>
 
-    <section class="section">
+    <section class="section cv">
       <div class="newsletter">
-        <h2>Get first look at new blooms</h2>
-        <p>Occasional emails about new colours, restocks, and gift-day reminders. No spam, ever.</p>
+        <h2>${t('Get first look at new blooms')}</h2>
+        <p>${t('Occasional emails about new colours, restocks, and gift-day reminders. No spam, ever.')}</p>
         <form class="nl-form" id="nlForm">
-          <input type="email" placeholder="you@example.com" required aria-label="Email address">
-          <button type="submit" class="btn btn-primary">Subscribe</button>
+          <input type="email" placeholder="${t('you@example.com')}" required aria-label="${t('Email address')}">
+          <button type="submit" class="btn btn-primary">${t('Subscribe')}</button>
         </form>
         <div class="nl-msg" id="nlMsg"></div>
       </div>
@@ -441,8 +514,11 @@ async function pageHome() {
   wireFAQ();
   wireNewsletter();
 
-  // One request feeds both the strip and the featured grid.
-  const { products: everything } = await api('/api/products?limit=40&sort=newest');
+  // One request feeds both the strip and the featured grid. Boot already
+  // started it alongside the shop settings, so it is usually here by now.
+  const pending = earlyProducts;
+  earlyProducts = null;
+  const { products: everything } = await (pending || api(HOME_PRODUCTS));
   mountGallery(everything);
 
   const featured = everything.filter((p) => p.featured);
@@ -450,8 +526,12 @@ async function pageHome() {
   $('#featuredGrid').innerHTML = list.length
     ? `<div class="grid">${list.map(productCard).join('')}</div>`
     : `<div class="empty-state"><div class="e-ico">${icon('flower', { size: 42, stroke: 1.4 })}</div>
-       <p>No bouquets yet — add your first one in the admin panel.</p></div>`;
+       <p>${t('No bouquets yet. Add your first one in the admin panel.')}</p></div>`;
 }
+
+/** Fetched at boot for the home page, in parallel with the shop settings. */
+const HOME_PRODUCTS = '/api/products?limit=40&sort=newest';
+let earlyProducts = null;
 
 /* ------------------------------------------------------------------ */
 /* Hero slideshow                                                      */
@@ -603,12 +683,12 @@ function mountGallery(products) {
   const tile = (p, i) => `
     <button class="gtile" data-quick="${esc(p.slug)}" aria-label="${esc(p.name)}, ${money(p.price)}"
             ${i >= products.length ? 'tabindex="-1" aria-hidden="true"' : ''}>
-      <span class="gtile-art">${productArt(p)}</span>
+      <span class="gtile-art">${productArt(p, 'tile')}</span>
       <span class="gtile-info">
         <span class="gtile-name">${esc(p.name)}</span>
         <span class="gtile-price">${money(p.price)}</span>
       </span>
-      ${p.in_stock ? '' : '<span class="gtile-out">Sold out</span>'}
+      ${p.in_stock ? '' : `<span class="gtile-out">${t('Sold out')}</span>`}
     </button>`;
 
   // Two passes of the same products: the second is the runway the first wraps
@@ -642,7 +722,7 @@ function mountGallery(products) {
   let paused = reduced;
   let raf = null;
   let last = 0;
-  const SPEED = 22; // px per second — slow enough to read a label in passing
+  const SPEED = 22; // px per second: slow enough to read a label in passing
 
   const half = () => (loops ? strip.scrollWidth / 2 : 0);
 
@@ -675,6 +755,17 @@ function mountGallery(products) {
     raf = requestAnimationFrame(step);
   };
   raf = requestAnimationFrame(step);
+
+  // No point animating a strip nobody can see: stop the frame loop while it
+  // is scrolled out of view, and pick up again when it returns.
+  let io = null;
+  if ('IntersectionObserver' in window) {
+    io = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && !raf) { last = 0; raf = requestAnimationFrame(step); }
+      else if (!entry.isIntersecting && raf) { cancelAnimationFrame(raf); raf = null; }
+    });
+    io.observe(strip);
+  }
 
   const hold = () => { paused = true; };
   const release = () => {
@@ -729,7 +820,7 @@ function mountGallery(products) {
   $('#galleryPrev')?.addEventListener('click', () => nudge(-1));
   $('#galleryNext')?.addEventListener('click', () => nudge(1));
 
-  galleryStop = () => { if (raf) cancelAnimationFrame(raf); raf = null; };
+  galleryStop = () => { io?.disconnect(); if (raf) cancelAnimationFrame(raf); raf = null; };
 }
 
 /* ------------------------------------------------------------------ */
@@ -744,7 +835,7 @@ const closeQuickView = () => {
 async function openQuickView(slug) {
   const scrim = $('#qvScrim');
   const box = $('#qv');
-  box.innerHTML = '<div class="qv-loading">Loading…</div>';
+  box.innerHTML = `<div class="qv-loading">${t('Loading…')}</div>`;
   scrim.classList.add('show');
   document.body.style.overflow = 'hidden';
 
@@ -760,19 +851,19 @@ async function openQuickView(slug) {
   let qty = 1;
 
   box.innerHTML = `
-    <button class="qv-close" id="qvClose" aria-label="Close">
+    <button class="qv-close" id="qvClose" aria-label="${t('Close')}">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
         stroke-width="2" stroke-linecap="round" aria-hidden="true">
         <path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
     </button>
-    <div class="qv-media">${productArt(p)}</div>
+    <div class="qv-media">${productArt(p, 'quick', false)}</div>
     <div class="qv-body">
-      ${p.badge ? `<span class="eyebrow">${esc(p.badge)}</span>` : ''}
+      ${p.badge ? `<span class="eyebrow">${esc(t(p.badge))}</span>` : ''}
       <h3 id="qvName">${esc(p.name)}</h3>
       <div class="qv-meta">
-        <span>${stars(p.rating)} ${Number(p.rating).toFixed(1)}</span>
-        <span>${p.sold} sold</span>
-        <span>${p.in_stock ? `${p.stock} in stock` : 'Out of stock'}</span>
+        <span>${stars(p.rating)} ${Number(p.rating).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
+        <span>${t('{n} sold', { n: p.sold })}</span>
+        <span>${p.in_stock ? t('{n} in stock', { n: p.stock }) : t('Out of stock')}</span>
       </div>
       <div class="qv-price">
         <span class="price">${money(p.price)}</span>
@@ -781,15 +872,15 @@ async function openQuickView(slug) {
       <p class="qv-desc">${esc(p.description)}</p>
       <div class="qv-actions">
         <div class="qty">
-          <button id="qvMinus" aria-label="Decrease quantity">−</button>
+          <button id="qvMinus" aria-label="${t('Decrease quantity')}">−</button>
           <span id="qvQty">1</span>
-          <button id="qvPlus" aria-label="Increase quantity">+</button>
+          <button id="qvPlus" aria-label="${t('Increase quantity')}">+</button>
         </div>
-        <button class="btn btn-outline" id="qvAdd" ${p.in_stock ? '' : 'disabled'}>Add to basket</button>
+        <button class="btn btn-outline" id="qvAdd" ${p.in_stock ? '' : 'disabled'}>${t('Add to basket')}</button>
         <button class="btn btn-primary" id="qvBuy" ${p.in_stock ? '' : 'disabled'}>
-          ${p.in_stock ? 'Buy now' : 'Sold out'}</button>
+          ${p.in_stock ? t('Buy now') : t('Sold out')}</button>
       </div>
-      <a href="/product/${esc(p.slug)}" data-link class="qv-more">See full details →</a>
+      <a href="/product/${esc(p.slug)}" data-link class="qv-more">${t('See full details →')}</a>
     </div>`;
 
   const setQ = (v) => { qty = Math.max(1, Math.min(p.stock || 1, v)); $('#qvQty').textContent = qty; };
@@ -818,7 +909,7 @@ function cardArt(p) {
   const imgs = p.images || [];
   if (imgs.length < 2) return productArt(p);
   return `<div class="cm-track" data-count="${imgs.length}">
-      ${imgs.map((url, i) => `<img src="${esc(url)}" alt="${i ? '' : esc(p.name)}" loading="lazy">`).join('')}
+      ${imgs.map((url, i) => photo(url, { alt: i ? '' : p.name })).join('')}
     </div>
     <div class="cm-dots" aria-hidden="true">${imgs.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>`;
 }
@@ -905,17 +996,17 @@ function productCard(p) {
   const out = !p.in_stock;
   return `<article class="card">
     <a href="/product/${esc(p.slug)}" data-link class="card-media">
-      ${out ? '<span class="badge stock-out">Sold out</span>'
-        : p.badge ? `<span class="badge">${esc(p.badge)}</span>` : ''}
+      ${out ? `<span class="badge stock-out">${t('Sold out')}</span>`
+        : p.badge ? `<span class="badge">${esc(t(p.badge))}</span>` : ''}
       ${cardArt(p)}
       <button class="quick-add" data-add="${p.id}" data-slug="${esc(p.slug)}" ${out ? 'disabled' : ''}>
-        ${out ? 'Out of stock' : '+ Add to basket'}
+        ${out ? t('Out of stock') : t('+ Add to basket')}
       </button>
     </a>
     <div class="card-body">
       <a href="/product/${esc(p.slug)}" data-link class="name">${esc(p.name)}</a>
-      <div class="meta-row">★ ${Number(p.rating).toFixed(1)} · ${p.sold} sold${
-        p.stock > 0 && p.stock <= 5 ? ` · only ${p.stock} left` : ''}</div>
+      <div class="meta-row">★ ${Number(p.rating).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} · ${
+        t('{n} sold', { n: p.sold })}${p.stock > 0 && p.stock <= 5 ? ` · ${t('only {n} left', { n: p.stock })}` : ''}</div>
       <div class="price-row">
         <span class="price">${money(p.price)}</span>
         ${p.old_price ? `<span class="price-old">${money(p.old_price)}</span>` : ''}
@@ -931,33 +1022,33 @@ async function pageShop(params) {
 
   $('#app').innerHTML = `
     <section class="section">
-      <div class="crumbs"><a href="/" data-link>Home</a> / Shop</div>
+      <div class="crumbs"><a href="/" data-link>${t('Home')}</a> / ${t('Shop')}</div>
       <div class="section-head">
         <div>
-          <h2>${category === 'all' ? 'Every bouquet' :
-            esc(state.categories.find((c) => c.slug === category)?.name || 'Shop')}</h2>
-          <p>Hand-twisted, made to order, and shipped in protective boxes.</p>
+          <h2>${category === 'all' ? t('Every bouquet') :
+            esc(t(state.categories.find((c) => c.slug === category)?.name || 'Shop'))}</h2>
+          <p>${t('Hand-twisted, made to order, and shipped in protective boxes.')}</p>
         </div>
       </div>
 
       <div class="chip-scroll" style="margin-bottom:20px">
         <a href="/shop" data-link class="chip ${category === 'all' ? 'active' : ''}">
-          <span class="chip-ico" style="background:var(--cream-deep)">${icon('flower', { size: 16 })}</span>All</a>
+          <span class="chip-ico" style="background:var(--cream-deep)">${icon('flower', { size: 16 })}</span>${t('All')}</a>
         ${state.categories.map((c) => `
           <a href="/shop?category=${encodeURIComponent(c.slug)}" data-link class="chip ${category === c.slug ? 'active' : ''}">
             <span class="chip-ico" style="background:${esc(c.color)}">${
-              iconOrText(c.icon, { size: 16 })}</span>${esc(c.name)}</a>`).join('')}
+              iconOrText(c.icon, { size: 16 })}</span>${esc(t(c.name))}</a>`).join('')}
       </div>
 
       <div class="filters">
-        <div class="field">${icon('search', { size: 16 })}<input id="searchInput" placeholder="Search bouquets…" value="${esc(q)}"></div>
+        <div class="field">${icon('search', { size: 16 })}<input id="searchInput" placeholder="${t('Search bouquets…')}" value="${esc(q)}"></div>
         <div class="field">
           <select id="sortSelect">
-            <option value="popular"${sort === 'popular' ? ' selected' : ''}>Most popular</option>
-            <option value="newest"${sort === 'newest' ? ' selected' : ''}>Newest first</option>
-            <option value="price_asc"${sort === 'price_asc' ? ' selected' : ''}>Price: low to high</option>
-            <option value="price_desc"${sort === 'price_desc' ? ' selected' : ''}>Price: high to low</option>
-            <option value="name"${sort === 'name' ? ' selected' : ''}>Name A–Z</option>
+            <option value="popular"${sort === 'popular' ? ' selected' : ''}>${t('Most popular')}</option>
+            <option value="newest"${sort === 'newest' ? ' selected' : ''}>${t('Newest first')}</option>
+            <option value="price_asc"${sort === 'price_asc' ? ' selected' : ''}>${t('Price: low to high')}</option>
+            <option value="price_desc"${sort === 'price_desc' ? ' selected' : ''}>${t('Price: high to low')}</option>
+            <option value="name"${sort === 'name' ? ' selected' : ''}>${t('Name A–Z')}</option>
           </select>
         </div>
         <span class="result-count" id="resultCount"></span>
@@ -970,11 +1061,11 @@ async function pageShop(params) {
   if (q) query.set('q', q);
   const { products, total } = await api('/api/products?' + query);
 
-  $('#resultCount').textContent = `${total} ${total === 1 ? 'bouquet' : 'bouquets'}`;
+  $('#resultCount').textContent = t(total === 1 ? '{n} bouquet' : '{n} bouquets', { n: total });
   $('#shopGrid').innerHTML = products.length
     ? `<div class="grid">${products.map(productCard).join('')}</div>`
-    : `<div class="empty-state"><div class="e-ico">${icon('emptySearch', { size: 42, stroke: 1.4 })}</div><p>Nothing matches that yet.</p>
-       <p style="margin-top:14px"><a href="/shop" data-link class="btn btn-outline btn-sm">Clear filters</a></p></div>`;
+    : `<div class="empty-state"><div class="e-ico">${icon('emptySearch', { size: 42, stroke: 1.4 })}</div><p>${t('Nothing matches that yet.')}</p>
+       <p style="margin-top:14px"><a href="/shop" data-link class="btn btn-outline btn-sm">${t('Clear filters')}</a></p></div>`;
 
   const applyFilters = () => {
     const next = new URLSearchParams();
@@ -999,17 +1090,17 @@ async function pageShop(params) {
 /* ------------------------------------------------------------------ */
 
 // Badge and trust lines are free text from Settings; pick an icon by keyword.
-const badgeIcon = (t) => /ship|deliver|post/i.test(t) ? 'products'
-  : /pet|love|gift|heart/i.test(t) ? 'heart' : 'leaf';
-const trustIcon = (t) => t === '{shipping}' || /ship|deliver|post/i.test(t) ? 'truck'
-  : /return|refund|exchange/i.test(t) ? 'returns' : 'handmade';
+const badgeIcon = (s) => /ship|deliver|post/i.test(s) ? 'products'
+  : /pet|love|gift|heart/i.test(s) ? 'heart' : 'leaf';
+const trustIcon = (s) => s === '{shipping}' || /ship|deliver|post/i.test(s) ? 'truck'
+  : /return|refund|exchange/i.test(s) ? 'returns' : 'handmade';
 
 /** The "{shipping}" placeholder, worked out from the shipping settings. */
 function shippingOffer() {
   const s = state.settings;
-  if (!(s.shipping_flat > 0)) return 'Free shipping';
-  if (s.free_shipping_over > 0) return `Free shipping over ${money(s.free_shipping_over)}`;
-  return 'Carefully packed';
+  if (!(s.shipping_flat > 0)) return t('Free shipping');
+  if (s.free_shipping_over > 0) return t('Free shipping over {amount}', { amount: money(s.free_shipping_over) });
+  return t('Carefully packed');
 }
 
 async function pageProduct(slug) {
@@ -1028,59 +1119,60 @@ async function pageProduct(slug) {
   $('#app').innerHTML = `
     <section class="section">
       <div class="crumbs">
-        <a href="/" data-link>Home</a> / <a href="/shop" data-link>Shop</a>
-        ${p.category ? ` / <a href="/shop?category=${esc(p.category_slug)}" data-link>${esc(p.category)}</a>` : ''}
+        <a href="/" data-link>${t('Home')}</a> / <a href="/shop" data-link>${t('Shop')}</a>
+        ${p.category ? ` / <a href="/shop?category=${esc(p.category_slug)}" data-link>${esc(t(p.category))}</a>` : ''}
       </div>
 
       <div class="pdp">
         <div class="pdp-gallery">
-          <div class="pdp-media" id="pdpMain">${productArt(p)}</div>
+          <div class="pdp-media" id="pdpMain">${productArt(p, 'page', false)}</div>
           ${(p.images || []).length > 1 ? `<div class="pdp-thumbs" id="pdpThumbs">
             ${p.images.map((url, i) => `<button type="button" class="pdp-thumb ${i === 0 ? 'on' : ''}"
-                data-src="${esc(url)}" aria-label="Show photo ${i + 1} of ${p.images.length}">
-                <img src="${esc(url)}" alt="" loading="lazy"></button>`).join('')}
+                data-src="${esc(url)}" aria-label="${t('Show photo {i} of {n}', { i: i + 1, n: p.images.length })}">
+                ${photo(url, { slot: 'thumb' })}</button>`).join('')}
           </div>` : ''}
         </div>
         <div>
-          ${p.badge ? `<span class="eyebrow">${esc(p.badge)}</span>` : ''}
+          ${p.badge ? `<span class="eyebrow">${esc(t(p.badge))}</span>` : ''}
           <h1>${esc(p.name)}</h1>
           <div class="pdp-meta">
-            <span>${stars(p.rating)} ${Number(p.rating).toFixed(1)} (${p.review_count})</span>
-            <span>${p.sold} sold</span>
-            <span>${p.in_stock ? `${p.stock} in stock` : 'Out of stock'}</span>
+            <span>${stars(p.rating)} ${Number(p.rating).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} (${p.review_count})</span>
+            <span>${t('{n} sold', { n: p.sold })}</span>
+            <span>${p.in_stock ? t('{n} in stock', { n: p.stock }) : t('Out of stock')}</span>
           </div>
           <div class="pdp-price">
             <span class="price">${money(p.price)}</span>
             ${p.old_price ? `<span class="price-old">${money(p.old_price)}</span>` : ''}
-            ${p.old_price ? `<span class="pill" style="background:var(--rose-light)">Save ${money(p.old_price - p.price)}</span>` : ''}
+            ${p.old_price ? `<span class="pill" style="background:var(--rose-light)">${t('Save {amount}', { amount: money(p.old_price - p.price) })}</span>` : ''}
           </div>
           <p class="desc">${esc(p.description)}</p>
 
           ${badges.length ? `<div class="pill-row">
-            ${badges.map((b) => `<span class="pill">${icon(badgeIcon(b), { size: 15 })} ${esc(b)}</span>`).join('')}
+            ${badges.map((b) => `<span class="pill">${icon(badgeIcon(b), { size: 15 })} ${esc(t(b))}</span>`).join('')}
           </div>` : ''}
 
           <div class="btn-row" style="align-items:center">
             <div class="qty">
-              <button id="qtyMinus" aria-label="Decrease quantity">−</button>
+              <button id="qtyMinus" aria-label="${t('Decrease quantity')}">−</button>
               <span id="qtyVal">1</span>
-              <button id="qtyPlus" aria-label="Increase quantity">+</button>
+              <button id="qtyPlus" aria-label="${t('Increase quantity')}">+</button>
             </div>
             <button class="btn btn-primary" id="addBtn" ${p.in_stock ? '' : 'disabled'}>
-              ${p.in_stock ? 'Add to basket' : 'Sold out'}
+              ${p.in_stock ? t('Add to basket') : t('Sold out')}
             </button>
           </div>
 
           ${trust.length ? `<div class="trust-row">
-            ${trust.map((t) => `<div class="trust"><div class="t-ico">${icon(trustIcon(t), { size: 20 })}</div>
-              <div class="t-txt">${t === '{shipping}' ? shippingOffer() : esc(t)}</div></div>`).join('')}
+            ${trust.map((line) => `<div class="trust"><div class="t-ico">${icon(trustIcon(line), { size: 20 })}</div>
+              <div class="t-txt">${line === '{shipping}' ? shippingOffer() : esc(t(line))}</div></div>`).join('')}
           </div>` : ''}
         </div>
       </div>
     </section>
 
     <section class="section">
-      <div class="section-head"><div><h2>Reviews</h2><p>${p.review_count} verified ${p.review_count === 1 ? 'review' : 'reviews'}.</p></div></div>
+      <div class="section-head"><div><h2>${t('Reviews')}</h2><p>${
+        t(p.review_count === 1 ? '{n} verified review.' : '{n} verified reviews.', { n: p.review_count })}</p></div></div>
       <div class="testi-grid">
         ${data.reviews.map((r) => `
           <div class="testi-card">
@@ -1090,39 +1182,39 @@ async function pageProduct(slug) {
               <div class="avatar" style="background:var(--rose)">${esc(r.name.slice(0, 2))}</div>
               <div><div class="name">${esc(r.name)}</div><div class="loc">${esc(r.location || '')}</div></div>
             </div>
-          </div>`).join('') || '<p class="muted">No reviews yet — be the first to write one.</p>'}
+          </div>`).join('') || `<p class="muted">${t('No reviews yet. Be the first to write one.')}</p>`}
       </div>
 
       <div class="panel" style="max-width:640px;margin-top:28px">
-        <h3>Write a review</h3>
+        <h3>${t('Write a review')}</h3>
         <form id="reviewForm" class="form-grid">
-          <div class="form-row"><label for="rvName">Your name</label><input id="rvName" required maxlength="80"></div>
-          <div class="form-row"><label for="rvLoc">Where from</label><input id="rvLoc" placeholder="Aarhus, DK" maxlength="80"></div>
-          <div class="form-row"><label for="rvRating">Rating</label>
+          <div class="form-row"><label for="rvName">${t('Your name')}</label><input id="rvName" required maxlength="80"></div>
+          <div class="form-row"><label for="rvLoc">${t('Where from')}</label><input id="rvLoc" placeholder="Aarhus, DK" maxlength="80"></div>
+          <div class="form-row"><label for="rvRating">${t('Rating')}</label>
             <select id="rvRating">
-              <option value="5">★★★★★ Loved it</option><option value="4">★★★★☆ Really good</option>
-              <option value="3">★★★☆☆ Fine</option><option value="2">★★☆☆☆ Not for me</option>
-              <option value="1">★☆☆☆☆ Disappointed</option>
+              <option value="5">★★★★★ ${t('Loved it')}</option><option value="4">★★★★☆ ${t('Really good')}</option>
+              <option value="3">★★★☆☆ ${t('Fine')}</option><option value="2">★★☆☆☆ ${t('Not for me')}</option>
+              <option value="1">★☆☆☆☆ ${t('Disappointed')}</option>
             </select></div>
-          <div class="form-row"><label for="rvEmail">Email (kept private)</label><input id="rvEmail" type="email"></div>
-          <div class="form-row full"><label for="rvBody">Your review</label><textarea id="rvBody" required maxlength="1200"></textarea></div>
-          <div class="form-row full"><button class="btn btn-primary" type="submit">Submit review</button></div>
+          <div class="form-row"><label for="rvEmail">${t('Email (kept private)')}</label><input id="rvEmail" type="email"></div>
+          <div class="form-row full"><label for="rvBody">${t('Your review')}</label><textarea id="rvBody" required maxlength="1200"></textarea></div>
+          <div class="form-row full"><button class="btn btn-primary" type="submit">${t('Submit review')}</button></div>
         </form>
       </div>
     </section>
 
-    ${data.related.length ? `<section class="section">
-      <div class="section-head"><div><h2>You might also like</h2></div></div>
+    ${data.related.length ? `<section class="section cv">
+      <div class="section-head"><div><h2>${t('You might also like')}</h2></div></div>
       <div class="grid">${data.related.map(productCard).join('')}</div>
     </section>` : ''}`;
 
   let qty = 1;
   const setQ = (v) => { qty = Math.max(1, Math.min(p.stock || 1, v)); $('#qtyVal').textContent = qty; };
   $('#pdpThumbs')?.addEventListener('click', (e) => {
-    const t = e.target.closest('.pdp-thumb');
-    if (!t) return;
-    $('#pdpMain').innerHTML = `<img src="${esc(t.dataset.src)}" alt="${esc(p.name)}">`;
-    $$('.pdp-thumb').forEach((b) => b.classList.toggle('on', b === t));
+    const thumb = e.target.closest('.pdp-thumb');
+    if (!thumb) return;
+    $('#pdpMain').innerHTML = photo(thumb.dataset.src, { alt: p.name, slot: 'page', lazy: false });
+    $$('.pdp-thumb').forEach((b) => b.classList.toggle('on', b === thumb));
   });
 
   $('#qtyMinus').onclick = () => setQ(qty - 1);
@@ -1160,10 +1252,10 @@ const PAYMENT_LABELS = {
 function orderSummary(p, title = 'Your order') {
   return `
     <div class="panel order-summary">
-      <h3>${esc(title)}</h3>
+      <h3>${esc(t(title))}</h3>
       ${(p.lines || []).map((l) => `
         <div class="cart-item">
-          <div class="thumb">${bouquet(l)}</div>
+          <div class="thumb">${productArt(l, 'thumb')}</div>
           <div class="ci-body">
             <div class="ci-name">${esc(l.name)}</div>
             <div class="ci-price">${l.qty} × ${money(l.unit_price)}</div>
@@ -1171,10 +1263,8 @@ function orderSummary(p, title = 'Your order') {
           <div style="font-weight:800;white-space:nowrap">${money(l.line_total)}</div>
         </div>`).join('')}
       <div style="margin-top:18px">
-        <div class="line-row"><span>Subtotal</span><span>${money(p.subtotal)}</span></div>
-        ${p.discount > 0 ? `<div class="line-row" style="color:var(--sage-deep)"><span>Discount ${esc(p.coupon?.code || '')}</span><span>−${money(p.discount)}</span></div>` : ''}
-        <div class="line-row"><span>Shipping</span><span>${p.shipping === 0 ? 'Free' : money(p.shipping)}</span></div>
-        <div class="line-row total"><span>Total</span><span>${money(p.total)}</span></div>
+        ${totalsRows(p)}
+        <div class="line-row total"><span>${t('Total')}</span><span>${money(p.total)}</span></div>
       </div>
     </div>`;
 }
@@ -1182,8 +1272,8 @@ function orderSummary(p, title = 'Your order') {
 async function pageCheckout() {
   if (!state.cart.length) {
     $('#app').innerHTML = `<section class="section"><div class="empty-state">
-      <div class="e-ico">${icon('basket', { size: 42, stroke: 1.4 })}</div><p>Your basket is empty.</p>
-      <p style="margin-top:14px"><a href="/shop" data-link class="btn btn-primary btn-sm">Browse bouquets</a></p>
+      <div class="e-ico">${icon('basket', { size: 42, stroke: 1.4 })}</div><p>${t('Your basket is empty.')}</p>
+      <p style="margin-top:14px"><a href="/shop" data-link class="btn btn-primary btn-sm">${t('Browse bouquets')}</a></p>
     </div></section>`;
     return;
   }
@@ -1194,46 +1284,46 @@ async function pageCheckout() {
 
   $('#app').innerHTML = `
     <section class="section">
-      <div class="crumbs"><a href="/" data-link>Home</a> / Checkout</div>
-      <div class="section-head"><div><h2>Checkout</h2><p>We hand-make every order — expect 2–4 days before it ships.</p></div></div>
+      <div class="crumbs"><a href="/" data-link>${t('Home')}</a> / ${t('Checkout')}</div>
+      <div class="section-head"><div><h2>${t('Checkout')}</h2><p>${t('We hand-make every order, so expect 2–4 days before it ships.')}</p></div></div>
 
       <div style="display:grid;gap:30px;align-items:start" class="checkout-grid">
         <form class="panel" id="checkoutForm">
-          <h3>Delivery details</h3>
+          <h3>${t('Delivery details')}</h3>
           <div class="form-grid">
-            <div class="form-row"><label for="coName">Full name *</label><input id="coName" required maxlength="120"></div>
-            <div class="form-row"><label for="coEmail">Email *</label><input id="coEmail" type="email" required maxlength="160"></div>
-            <div class="form-row"><label for="coPhone">Phone</label><input id="coPhone" maxlength="40"></div>
-            <div class="form-row"><label for="coCity">City</label><input id="coCity" maxlength="80"></div>
-            <div class="form-row full"><label for="coAddress">Street address</label><input id="coAddress" maxlength="300"></div>
-            <div class="form-row"><label for="coPost">Postcode</label><input id="coPost" maxlength="20"></div>
-            <div class="form-row"><label for="coCountry">Country</label><input id="coCountry" maxlength="80"></div>
-            <div class="form-row full"><label for="coNote">Gift note or delivery instructions</label>
-              <textarea id="coNote" maxlength="500" placeholder="Anything we should know?"></textarea></div>
+            <div class="form-row"><label for="coName">${t('Full name *')}</label><input id="coName" required maxlength="120" autocomplete="name"></div>
+            <div class="form-row"><label for="coEmail">${t('Email *')}</label><input id="coEmail" type="email" required maxlength="160" autocomplete="email"></div>
+            <div class="form-row"><label for="coPhone">${t('Phone')}</label><input id="coPhone" maxlength="40" autocomplete="tel"></div>
+            <div class="form-row"><label for="coCity">${t('City')}</label><input id="coCity" maxlength="80" autocomplete="address-level2"></div>
+            <div class="form-row full"><label for="coAddress">${t('Street address')}</label><input id="coAddress" maxlength="300" autocomplete="street-address"></div>
+            <div class="form-row"><label for="coPost">${t('Postcode')}</label><input id="coPost" maxlength="20" autocomplete="postal-code"></div>
+            <div class="form-row"><label for="coCountry">${t('Country')}</label><input id="coCountry" maxlength="80" autocomplete="country-name"></div>
+            <div class="form-row full"><label for="coNote">${t('Gift note or delivery instructions')}</label>
+              <textarea id="coNote" maxlength="500" placeholder="${t('Anything we should know?')}"></textarea></div>
           </div>
 
-          <h3 style="margin-top:28px">How would you like to pay?</h3>
+          <h3 style="margin-top:28px">${t('How would you like to pay?')}</h3>
           <div style="display:flex;flex-direction:column;gap:10px">
             ${methods.map((m, i) => `
               <label class="choice ${i === 0 ? 'selected' : ''}">
                 <input type="radio" name="pay" value="${esc(m)}" ${i === 0 ? 'checked' : ''}>
                 <span>
-                  <span class="c-title">${esc(PAYMENT_LABELS[m]?.[0] || m)}</span><br>
-                  <span class="c-sub">${esc(PAYMENT_LABELS[m]?.[1] || '')}</span>
+                  <span class="c-title">${esc(t(PAYMENT_LABELS[m]?.[0] || m))}</span><br>
+                  <span class="c-sub">${esc(t(PAYMENT_LABELS[m]?.[1] || ''))}</span>
                 </span>
               </label>`).join('')}
           </div>
 
           <div class="form-err" id="coError" style="margin-top:16px"></div>
           ${methods.includes('stripe') && !state.settings.stripe_ready
-            ? `<p class="form-err" style="margin-top:16px">Card payments are being set up — checkout opens very soon.</p>` : ''}
+            ? `<p class="form-err" style="margin-top:16px">${t('Card payments are being set up. Checkout opens very soon.')}</p>` : ''}
           <button class="btn btn-primary btn-block" type="submit" id="placeBtn" style="margin-top:18px"
             ${methods.includes('stripe') && !state.settings.stripe_ready ? 'disabled' : ''}>
-            ${methods.includes('stripe') ? 'Continue to payment' : 'Place order'} · ${money(p.total)}
+            ${methods.includes('stripe') ? t('Continue to payment') : t('Place order')} · ${money(p.total)}
           </button>
           ${chargeNote(p.total)}
           <p class="muted" style="font-size:12.5px;text-align:center;margin-top:12px">
-            No card details are stored on this site.</p>
+            ${t('No card details are stored on this site.')}</p>
         </form>
 
         ${orderSummary(p)}
@@ -1249,7 +1339,7 @@ async function pageCheckout() {
     e.preventDefault();
     const btn = $('#placeBtn');
     btn.disabled = true;
-    btn.textContent = 'Placing your order…';
+    btn.textContent = t('Placing your order…');
     $('#coError').textContent = '';
 
     try {
@@ -1268,7 +1358,7 @@ async function pageCheckout() {
       if (result.checkout_url) {
         // Card payment: the basket is kept until Stripe confirms, so a shopper
         // who backs out of the payment page still has it.
-        btn.textContent = 'Opening secure payment…';
+        btn.textContent = t('Opening secure payment…');
         location.href = result.checkout_url;
         return;
       }
@@ -1279,7 +1369,7 @@ async function pageCheckout() {
     } catch (err) {
       $('#coError').textContent = err.message;
       btn.disabled = false;
-      btn.textContent = 'Place order';
+      btn.textContent = `${methods.includes('stripe') ? t('Continue to payment') : t('Place order')} · ${money(p.total)}`;
     }
   });
 }
@@ -1296,7 +1386,7 @@ async function pageOrderConfirmed(orderNo, params = new URLSearchParams()) {
       });
     } catch { /* the order expires on its own anyway */ }
     sessionStorage.removeItem('fb_last_order');
-    toast('Payment cancelled — your basket is still here.');
+    toast(t('Payment cancelled. Your basket is still here.'));
     navigate('/checkout', true);
     return;
   }
@@ -1305,7 +1395,7 @@ async function pageOrderConfirmed(orderNo, params = new URLSearchParams()) {
   const sessionId = params.get('session_id');
   if (sessionId) {
     $('#app').innerHTML = `<section class="section"><div class="empty-state">
-      <p>Confirming your payment…</p></div></section>`;
+      <p>${t('Confirming your payment…')}</p></div></section>`;
     let paid = false;
     for (let attempt = 0; attempt < 4 && !paid; attempt++) {
       try {
@@ -1317,10 +1407,9 @@ async function pageOrderConfirmed(orderNo, params = new URLSearchParams()) {
     }
     if (!paid) {
       $('#app').innerHTML = `<section class="section" style="max-width:680px"><div class="empty-state">
-        <h2>We're still waiting for the payment</h2>
-        <p class="muted" style="margin-top:10px">If your card was charged, your order ${esc(orderNo)} is safe —
-        it will update in a minute. You can check it any time on the Track Order page.</p>
-        <p style="margin-top:14px"><a href="/track" data-link class="btn btn-primary btn-sm">Track order</a></p>
+        <h2>${t("We're still waiting for the payment")}</h2>
+        <p class="muted" style="margin-top:10px">${t('If your card was charged, your order {no} is safe. It will update in a minute. You can check it any time on the Track Order page.', { no: esc(orderNo) })}</p>
+        <p style="margin-top:14px"><a href="/track" data-link class="btn btn-primary btn-sm">${t('Track order')}</a></p>
       </div></section>`;
       return;
     }
@@ -1334,30 +1423,31 @@ async function pageOrderConfirmed(orderNo, params = new URLSearchParams()) {
     <section class="section" style="max-width:680px">
       <div class="success-hero">
         <div class="tick">${icon('check', { size: 38, stroke: 2.6 })}</div>
-        <h1 style="font-size:34px">Thank you — your bouquet is on its way</h1>
+        <h1 style="font-size:34px">${t('Thank you! Your bouquet is on its way')}</h1>
         <p class="muted" style="margin-top:12px">
-          We've sent a confirmation to ${esc(info.email || 'your email')}. Keep this number safe:</p>
+          ${t("We've sent a confirmation to {email}. Keep this number safe:", { email: esc(info.email || t('your email')) })}</p>
         <div class="order-no-box">${esc(orderNo)}</div>
-        ${info.total ? `<p class="muted">Total ${money(info.total)} · ${esc(PAYMENT_LABELS[info.payment_method]?.[0] || info.payment_method || '')}</p>` : ''}
+        ${info.total ? `<p class="muted">${t('Total {amount}', { amount: money(info.total) })} · ${
+          esc(t(PAYMENT_LABELS[info.payment_method]?.[0] || info.payment_method || ''))}</p>` : ''}
       </div>
       ${info.order_no === orderNo && info.lines?.length
         ? `<div style="margin-top:30px">${orderSummary(info, 'What you ordered')}</div>` : ''}
       <div class="panel" style="margin-top:30px">
-        <h3>What happens next</h3>
+        <h3>${t('What happens next')}</h3>
         <div class="timeline">
           <div class="tl-item"><div class="tl-dot"></div><div>
-            <div class="tl-title">Order received</div>
-            <div class="tl-meta">We've got it. Nothing for you to do.</div></div></div>
+            <div class="tl-title">${t('Order received')}</div>
+            <div class="tl-meta">${t("We've got it. Nothing for you to do.")}</div></div></div>
           <div class="tl-item"><div class="tl-dot" style="background:var(--cream-deep);box-shadow:none"></div><div>
-            <div class="tl-title">Hand-twisted</div>
-            <div class="tl-meta">Your bouquet is made to order — usually 2–4 days.</div></div></div>
+            <div class="tl-title">${t('Hand-twisted')}</div>
+            <div class="tl-meta">${t('Your bouquet is made to order, usually in 2–4 days.')}</div></div></div>
           <div class="tl-item"><div class="tl-dot" style="background:var(--cream-deep);box-shadow:none"></div><div>
-            <div class="tl-title">On its way</div>
-            <div class="tl-meta">You'll get a note the moment it ships.</div></div></div>
+            <div class="tl-title">${t('On its way')}</div>
+            <div class="tl-meta">${t("You'll get a note the moment it ships.")}</div></div></div>
         </div>
         <div class="btn-row" style="margin-top:24px">
-          <a href="/track?order_no=${encodeURIComponent(orderNo)}" data-link class="btn btn-primary">Track this order</a>
-          <a href="/shop" data-link class="btn btn-outline">Keep shopping</a>
+          <a href="/track?order_no=${encodeURIComponent(orderNo)}" data-link class="btn btn-primary">${t('Track this order')}</a>
+          <a href="/shop" data-link class="btn btn-outline">${t('Keep shopping')}</a>
         </div>
       </div>
     </section>`;
@@ -1374,18 +1464,18 @@ function pageTrack(params) {
 
   $('#app').innerHTML = `
     <section class="section" style="max-width:720px">
-      <div class="crumbs"><a href="/" data-link>Home</a> / Track order</div>
-      <div class="section-head"><div><h2>Where is my bouquet?</h2>
-        <p>Enter the order number from your confirmation, plus the email you used.</p></div></div>
+      <div class="crumbs"><a href="/" data-link>${t('Home')}</a> / ${t('Track order')}</div>
+      <div class="section-head"><div><h2>${t('Where is my bouquet?')}</h2>
+        <p>${t('Enter the order number from your confirmation, plus the email you used.')}</p></div></div>
       <form class="panel" id="trackForm">
         <div class="form-grid">
-          <div class="form-row"><label for="tkNo">Order number</label>
+          <div class="form-row"><label for="tkNo">${t('Order number')}</label>
             <input id="tkNo" placeholder="FB-10021" required value="${esc(prefill)}"></div>
-          <div class="form-row"><label for="tkEmail">Email</label>
-            <input id="tkEmail" type="email" placeholder="you@example.com" required></div>
+          <div class="form-row"><label for="tkEmail">${t('Email')}</label>
+            <input id="tkEmail" type="email" placeholder="${t('you@example.com')}" required autocomplete="email"></div>
         </div>
         <div class="form-err" id="tkError" style="margin-top:12px"></div>
-        <button class="btn btn-primary" type="submit" style="margin-top:16px">Find my order</button>
+        <button class="btn btn-primary" type="submit" style="margin-top:16px">${t('Find my order')}</button>
       </form>
       <div id="trackResult"></div>
     </section>`;
@@ -1404,36 +1494,40 @@ function pageTrack(params) {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
             <div><h3 style="margin:0">${esc(o.order_no)}</h3>
               <div class="muted" style="font-size:13.5px;margin-top:4px">
-                Placed ${new Date(o.created_at).toLocaleDateString()}</div></div>
-            <span class="status-tag st-${esc(o.status)}">${esc(o.status)}</span>
+                ${t('Placed {date}', { date: new Date(o.created_at).toLocaleDateString(locale()) })}</div></div>
+            <span class="status-tag st-${esc(o.status)}">${esc(t(o.status))}</span>
           </div>
 
           <div class="timeline" style="margin-top:24px">
             ${['cancelled', 'refunded'].includes(o.status)
               ? `<div class="tl-item"><div class="tl-dot" style="background:#96393C"></div><div>
-                   <div class="tl-title">${esc(o.status)}</div>
-                   <div class="tl-meta">Get in touch if this looks wrong.</div></div></div>`
-              : STEPS.map((s, i) => `
+                   <div class="tl-title">${esc(t(o.status))}</div>
+                   <div class="tl-meta">${t('Get in touch if this looks wrong.')}</div></div></div>`
+              : STEPS.map((s, i) => {
+                const ev = d.timeline.find((e) => e.status === s);
+                return `
                 <div class="tl-item">
                   <div class="tl-dot" style="${i > reached ? 'background:var(--cream-deep);box-shadow:none' : ''}"></div>
-                  <div><div class="tl-title">${s}</div>
-                    <div class="tl-meta">${esc(d.timeline.find((t) => t.status === s)?.created_at
-                      ? new Date(d.timeline.find((t) => t.status === s).created_at).toLocaleString()
-                      : i > reached ? 'Not yet' : '')}</div></div>
-                </div>`).join('')}
+                  <div><div class="tl-title">${esc(t(s))}</div>
+                    <div class="tl-meta">${esc(ev?.created_at
+                      ? new Date(ev.created_at).toLocaleString(locale())
+                      : i > reached ? t('Not yet') : '')}</div></div>
+                </div>`;
+              }).join('')}
           </div>
 
           <div style="margin-top:24px;border-top:1px solid var(--line);padding-top:20px">
             ${d.items.map((i) => `<div class="line-row"><span>${i.qty} × ${esc(i.name)}</span><span>${money(i.line_total)}</span></div>`).join('')}
-            <div class="line-row"><span>Shipping</span><span>${o.shipping === 0 ? 'Free' : money(o.shipping)}</span></div>
-            ${o.discount > 0 ? `<div class="line-row"><span>Discount</span><span>−${money(o.discount)}</span></div>` : ''}
-            <div class="line-row total"><span>Total</span><span>${money(o.total)}</span></div>
-            <div class="muted" style="font-size:13px">Payment: ${esc(o.payment_method)} ·
-              <span class="status-tag st-${esc(o.payment_status)}">${esc(o.payment_status)}</span></div>
+            <div class="line-row"><span>${t('Shipping')}</span><span>${o.shipping === 0 ? t('Free') : money(o.shipping)}</span></div>
+            ${o.discount > 0 ? `<div class="line-row"><span>${t('Discount')}</span><span>−${money(o.discount)}</span></div>` : ''}
+            <div class="line-row total"><span>${t('Total')}</span><span>${money(o.total)}</span></div>
+            <div class="muted" style="font-size:13px">${t('Payment: {method}', {
+              method: esc(t(PAYMENT_LABELS[o.payment_method]?.[0] || o.payment_method)) })} ·
+              <span class="status-tag st-${esc(o.payment_status)}">${esc(t(o.payment_status))}</span></div>
           </div>
 
           <div style="margin-top:20px;font-size:14px;line-height:1.7" class="muted">
-            <strong style="color:var(--mocha)">Shipping to</strong><br>
+            <strong style="color:var(--mocha)">${t('Shipping to')}</strong><br>
             ${esc(o.ship_name)}<br>${esc(o.ship_address)}<br>
             ${esc(o.ship_postcode)} ${esc(o.ship_city)} ${esc(o.ship_country)}
           </div>
@@ -1454,31 +1548,30 @@ function pageContact() {
   const s = state.settings;
   $('#app').innerHTML = `
     <section class="section" style="max-width:900px">
-      <div class="crumbs"><a href="/" data-link>Home</a> / Contact</div>
-      <div class="section-head"><div><h2>Say hello</h2>
-        <p>Custom colours, bulk orders, or a question about an order — we read everything.</p></div></div>
+      <div class="crumbs"><a href="/" data-link>${t('Home')}</a> / ${t('Contact')}</div>
+      <div class="section-head"><div><h2>${t('Say hello')}</h2>
+        <p>${t('Custom colours, bulk orders, or a question about an order? We read everything.')}</p></div></div>
 
       <div style="display:grid;gap:26px;align-items:start" class="checkout-grid">
         <form class="panel" id="contactForm">
           <div class="form-grid">
-            <div class="form-row"><label for="cName">Your name *</label><input id="cName" required maxlength="120"></div>
-            <div class="form-row"><label for="cEmail">Email *</label><input id="cEmail" type="email" required maxlength="160"></div>
-            <div class="form-row full"><label for="cSubject">Subject</label><input id="cSubject" maxlength="160"></div>
-            <div class="form-row full"><label for="cBody">Message *</label><textarea id="cBody" required maxlength="2000"></textarea></div>
+            <div class="form-row"><label for="cName">${t('Your name *')}</label><input id="cName" required maxlength="120" autocomplete="name"></div>
+            <div class="form-row"><label for="cEmail">${t('Email *')}</label><input id="cEmail" type="email" required maxlength="160" autocomplete="email"></div>
+            <div class="form-row full"><label for="cSubject">${t('Subject')}</label><input id="cSubject" maxlength="160"></div>
+            <div class="form-row full"><label for="cBody">${t('Message *')}</label><textarea id="cBody" required maxlength="2000"></textarea></div>
           </div>
           <div class="form-err" id="cError" style="margin-top:12px"></div>
-          <button class="btn btn-primary" type="submit" style="margin-top:16px">Send message</button>
+          <button class="btn btn-primary" type="submit" style="margin-top:16px">${t('Send message')}</button>
         </form>
 
         <div class="panel">
-          <h3>Other ways</h3>
+          <h3>${t('Other ways')}</h3>
           <div class="contact-line">${icon('mail', { size: 16 })} ${esc(s.email)}</div>
           <div class="contact-line">${icon('phone', { size: 16 })} ${esc(s.phone)}</div>
           <div class="contact-line">${icon('pin', { size: 16 })} ${esc(s.address)}</div>
           <div class="contact-line">${icon('clock', { size: 16 })} ${esc(s.hours)}</div>
           <p class="muted" style="font-size:14px;line-height:1.7;margin-top:18px">
-            We answer messages within one working day. For order questions, include your
-            order number so we can look it up straight away.</p>
+            ${t('We answer messages within one working day. For order questions, include your order number so we can look it up straight away.')}</p>
         </div>
       </div>
     </section>`;
@@ -1502,8 +1595,8 @@ function pageContact() {
 
 function pageNotFound() {
   $('#app').innerHTML = `<section class="section"><div class="empty-state">
-    <div class="e-ico">${icon('flower', { size: 42, stroke: 1.4 })}</div><h2>We couldn't find that page</h2>
-    <p style="margin-top:14px"><a href="/" data-link class="btn btn-primary btn-sm">Back to the shop</a></p>
+    <div class="e-ico">${icon('flower', { size: 42, stroke: 1.4 })}</div><h2>${t("We couldn't find that page")}</h2>
+    <p style="margin-top:14px"><a href="/" data-link class="btn btn-primary btn-sm">${t('Back to the shop')}</a></p>
   </div></section>`;
 }
 
@@ -1571,7 +1664,7 @@ async function render() {
   $$('#navLinks a[data-route]').forEach((a) =>
     a.classList.toggle('active', a.dataset.route === path));
 
-  document.title = `${state.settings.shop_name} | ${state.settings.tagline}`;
+  document.title = `${state.settings.shop_name} | ${t(state.settings.tagline)}`;
   track('pageview');
 
   try {
@@ -1586,9 +1679,9 @@ async function render() {
   } catch (err) {
     console.error(err);
     $('#app').innerHTML = `<section class="section"><div class="empty-state">
-      <div class="e-ico">${icon('offline', { size: 42, stroke: 1.4 })}</div><h2>Something went wrong</h2>
+      <div class="e-ico">${icon('offline', { size: 42, stroke: 1.4 })}</div><h2>${t('Something went wrong')}</h2>
       <p class="muted" style="margin-top:8px">${esc(err.message)}</p>
-      <p style="margin-top:14px"><button class="btn btn-outline btn-sm" onclick="location.reload()">Try again</button></p>
+      <p style="margin-top:14px"><button class="btn btn-outline btn-sm" onclick="location.reload()">${t('Try again')}</button></p>
     </div></section>`;
   }
 
@@ -1618,9 +1711,36 @@ function paintCurrencyPicker() {
   };
 }
 
+/**
+ * The header and footer live in index.html. Elements carry their English text
+ * in data-i18n (and labels in data-i18n-aria), so switching language can
+ * always translate from the original rather than from the previous language.
+ */
+function translateStatic() {
+  $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  $$('[data-i18n-aria]').forEach((el) => el.setAttribute('aria-label', t(el.dataset.i18nAria)));
+}
+
+function paintLanguagePicker() {
+  for (const sel of $$('.lang-sel')) {
+    // The header has room for "DA"; the phone menu spells the language out.
+    const short = sel.classList.contains('lang-sel-bar');
+    sel.innerHTML = Object.entries(LANGS).map(([code, name]) =>
+      `<option value="${code}"${code === lang ? ' selected' : ''}>${short ? code.toUpperCase() : name}</option>`).join('');
+    sel.onchange = async () => {
+      setLang(sel.value);
+      paintChrome();
+      await render();
+      refreshCart();
+    };
+  }
+}
+
 function paintChrome() {
   const s = state.settings;
-  $('#announce').textContent = s.announcement || '';
+  translateStatic();
+  paintLanguagePicker();
+  $('#announce').textContent = t(s.announcement || '');
   $('#announce').hidden = !s.announcement;
   $('#brandName').textContent = s.shop_name;
   paintCurrencyPicker();
@@ -1628,11 +1748,12 @@ function paintChrome() {
   const logoImg = $('.logo-mark img');
   if (logoImg) logoImg.src = s.logo_url || '/img/logo.svg';
   $('#footBrand').textContent = s.shop_name;
-  $('#footAbout').textContent = s.about;
+  $('#footAbout').textContent = t(s.about);
   $('#footEmail').innerHTML = icon('mail', { size: 15 }) + ' ' + esc(s.email);
   $('#footAddr').innerHTML = icon('pin', { size: 15 }) + ' ' + esc(s.address);
   $('#footHours').innerHTML = icon('clock', { size: 15 }) + ' ' + esc(s.hours);
-  $('#footCopy').textContent = `© ${new Date().getFullYear()} ${s.shop_name}. All bouquets handmade to order.`;
+  $('#footCopy').textContent = t('© {year} {shop}. All bouquets handmade to order.',
+    { year: new Date().getFullYear(), shop: s.shop_name });
 
   const socials = ['instagram', 'facebook', 'tiktok', 'pinterest'];
   const configured = socials.filter((k) => s[k] && s[k] !== '#');
@@ -1710,6 +1831,13 @@ window.addEventListener('popstate', render);
 (async function boot() {
   loadCart();
   saveCart();
+  translateStatic(); // header and footer in the right language before data arrives
+
+  // The home page's products don't depend on the settings, so ask for both at
+  // once instead of one after the other.
+  if (location.pathname === '/') earlyProducts = api(HOME_PRODUCTS);
+  earlyProducts?.catch(() => { /* pageHome retries and reports */ });
+
   try {
     // Rates are optional: if they fail, prices simply stay in the shop's currency.
     const [data, rates] = await Promise.all([
@@ -1720,7 +1848,7 @@ window.addEventListener('popstate', render);
     initCurrency(rates);
   } catch {
     $('#app').innerHTML = `<section class="section"><div class="empty-state">
-      <div class="e-ico">${icon('offline', { size: 42, stroke: 1.4 })}</div><h2>The shop is offline</h2>
+      <div class="e-ico">${icon('offline', { size: 42, stroke: 1.4 })}</div><h2>${t('The shop is offline')}</h2>
       <p class="muted">Start the server with <code>npm start</code> and refresh.</p></div></section>`;
     return;
   }

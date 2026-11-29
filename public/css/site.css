@@ -929,3 +929,24 @@ footer::before {
   .occasions { padding: 10px 0 4px; }
   #shop { padding-top: 20px; }
 }
+
+/* ==========================================================================
+   Language picker
+   ========================================================================== */
+.lang-sel-menu { display: none; }
+@media (max-width: 720px) {
+  .lang-sel-bar { display: none; }
+  nav.links .lang-sel-menu { display: block; margin-top: 6px; font-size: 15px; height: 42px; padding-left: 16px; }
+}
+
+/* ==========================================================================
+   Performance: sections further down the home page are not laid out or
+   painted until they come near the screen.
+   ========================================================================== */
+.cv { content-visibility: auto; contain-intrinsic-size: auto 640px; }
+
+/* Phones: the open menu slides in under the header row, so the logo, basket
+   and menu button stay visible and tappable above it. */
+@media (max-width: 720px) {
+  .nav > .logo, .nav-right { position: relative; z-index: 56; }
+}

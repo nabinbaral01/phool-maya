@@ -239,7 +239,7 @@ export const DEFAULT_SETTINGS = {
   order_prefix: 'FB',
   payment_methods: 'stripe',
   hero_title: 'Flowers that stay as long as the feeling does.',
-  hero_body: 'Hand-twisted pipe cleaner bouquets — no water, no wilting, no pollen. Just soft, fuzzy colour that sits on the shelf for years.',
+  hero_body: 'Hand-twisted pipe cleaner bouquets with no water, no wilting and no pollen. Just soft, fuzzy colour that sits on the shelf for years.',
   hero_interval: '10',
   logo_url: '',
   // Product page: one item per line; leave empty to hide the row.
@@ -312,6 +312,51 @@ async function setup() {
   await seed();
   await migrateCategoryIcons();
   await migrateProductImages();
+  await migrateEmDashes();
+}
+
+/**
+ * Shop text written before the punctuation clean-up used em dashes. Rewrite
+ * each known sentence, only where it still reads exactly as it was seeded,
+ * so nothing the owner has since edited is touched. Runs once.
+ */
+const EM_DASH_FIXES = [
+  ['Every flower starts as a bundle of fuzzy craft pipe cleaners, hand-twisted into petals, leaves, and stems — no plastic moulds, no wire mesh, just colour and patience.',
+   'Every flower starts as a bundle of fuzzy craft pipe cleaners, hand-twisted into petals, leaves, and stems. No plastic moulds, no wire mesh, just colour and patience.'],
+  ['Yes — we ship across the EU. You need to message us in WhatsApp (+45 31878442), if you want to order outside denmark.',
+   'Yes, we ship across the EU. If you want to order from outside Denmark, message us on WhatsApp (+45 31878442).'],
+  ['Yes — we ship across the EU, UK, and North America. Delivery is 3–7 business days within Europe and 6–12 business days internationally.',
+   'Yes, we ship across the EU, UK, and North America. Delivery is 3–7 business days within Europe and 6–12 business days internationally.'],
+  ['Pre-cut pipe cleaners in your chosen palette, a printed step-by-step pattern card, floral tape, and a wrap sheet — everything except scissors.',
+   'Pre-cut pipe cleaners in your chosen palette, a printed step-by-step pattern card, floral tape, and a wrap sheet: everything except scissors.'],
+  ['Hand-twisted pipe cleaner bouquets — no water, no wilting, no pollen. Just soft, fuzzy colour that sits on the shelf for years.',
+   'Hand-twisted pipe cleaner bouquets with no water, no wilting and no pollen. Just soft, fuzzy colour that sits on the shelf for years.'],
+  ['Our signature blush peony bouquet — nine hand-twisted blooms wrapped in soft matte paper. The one people buy twice.',
+   'Our signature blush peony bouquet: nine hand-twisted blooms wrapped in soft matte paper. The one people buy twice.'],
+  ['Deep berry and wine petals — our most dramatic arrangement, and the one most often gifted for anniversaries.',
+   'Deep berry and wine petals. This is our most dramatic arrangement, and the one most often gifted for anniversaries.'],
+  ['Our largest bouquet — fifteen blooms, double-wrapped, and finished with a hand-tied ribbon.',
+   'Our largest bouquet: fifteen blooms, double-wrapped, and finished with a hand-tied ribbon.'],
+  ['A three-stem posy in warm yellows — small, sweet, and the perfect desk-side thank you.',
+   'A three-stem posy in warm yellows. Small, sweet, and the perfect desk-side thank you.'],
+  ['Ordered a DIY kit as a rainy-day project with my daughter — the instructions were clear and the finished bouquet looked shockingly good.',
+   'Ordered a DIY kit as a rainy-day project with my daughter. The instructions were clear and the finished bouquet looked shockingly good.']
+];
+
+async function migrateEmDashes() {
+  const done = await get("SELECT 1 AS x FROM settings WHERE key = 'migrated_em_dashes'");
+  if (done) return;
+  for (const [from, to] of EM_DASH_FIXES) {
+    await run('UPDATE faqs SET answer = ? WHERE answer = ?', [to, from]);
+    await run('UPDATE products SET description = ? WHERE description = ?', [to, from]);
+    await run('UPDATE reviews SET body = ? WHERE body = ?', [to, from]);
+    await run('UPDATE settings SET value = ? WHERE value = ?', [to, from]);
+  }
+  await run(
+    `INSERT INTO settings(key, value) VALUES('migrated_em_dashes', '1')
+     ON CONFLICT (key) DO NOTHING`
+  );
+  settingsCache = null;
 }
 
 /**
@@ -375,15 +420,15 @@ async function seed() {
 
   //  name, palette, price, oldPrice, stock, category, blooms, description, badge, featured, cost
   const products = [
-    ['Cherish Peonies', 'rose', 129, 139, 48, 'Anniversary', 3, 'Our signature blush peony bouquet — nine hand-twisted blooms wrapped in soft matte paper. The one people buy twice.', 'On Sale', 1, 58],
+    ['Cherish Peonies', 'rose', 129, 139, 48, 'Anniversary', 3, 'Our signature blush peony bouquet: nine hand-twisted blooms wrapped in soft matte paper. The one people buy twice.', 'On Sale', 1, 58],
     ['Dreamelle Bouquet', 'lilac', 135, null, 32, 'Birthday', 4, 'Lilac and lavender petals with a butter-gold centre. A quiet, grown-up bouquet that suits any shelf.', null, 1, 61],
     ['Sunrise Petals', 'sunset', 119, 132, 24, 'Congrats', 5, 'Warm apricot and coral blooms that catch the morning light. Cheerful without being loud.', 'On Sale', 1, 54],
     ['Moonlit Blush', 'cream', 125, null, 18, 'Home Decor', 4, 'Cream and champagne tones for neutral interiors. Sits beautifully on a mantel or hallway table.', null, 0, 56],
-    ['Midnight Romance', 'berry', 159, null, 12, 'Anniversary', 5, 'Deep berry and wine petals — our most dramatic arrangement, and the one most often gifted for anniversaries.', 'Bestseller', 1, 71],
+    ['Midnight Romance', 'berry', 159, null, 12, 'Anniversary', 5, 'Deep berry and wine petals. This is our most dramatic arrangement, and the one most often gifted for anniversaries.', 'Bestseller', 1, 71],
     ['Meadow Whisper', 'sage', 99, 112, 40, 'Get Well', 4, 'Soft sage greens with pale gold centres. Calm, fresh, and the kindest thing to send someone recovering.', 'On Sale', 0, 45],
-    ['Pure Affection', 'rose', 179, null, 9, 'Anniversary', 6, 'Our largest bouquet — fifteen blooms, double-wrapped, and finished with a hand-tied ribbon.', 'Premium', 1, 80],
+    ['Pure Affection', 'rose', 179, null, 9, 'Anniversary', 6, 'Our largest bouquet: fifteen blooms, double-wrapped, and finished with a hand-tied ribbon.', 'Premium', 1, 80],
     ['Ocean Mist Basket', 'lilac', 149, null, 21, 'Home Decor', 5, 'A woven basket arrangement in cool lilac and dusk blue. Ready to place, no vase needed.', null, 0, 67],
-    ['Little Sunshine', 'sunset', 69, null, 60, 'Thank You', 2, 'A three-stem posy in warm yellows — small, sweet, and the perfect desk-side thank you.', null, 0, 31],
+    ['Little Sunshine', 'sunset', 69, null, 60, 'Thank You', 2, 'A three-stem posy in warm yellows. Small, sweet, and the perfect desk-side thank you.', null, 0, 31],
     ['Starter DIY Kit', 'rose', 45, 55, 85, 'DIY Kits', 3, 'Pre-cut pipe cleaners, a printed pattern card, floral tape and a wrap sheet. Everything but the scissors.', 'On Sale', 1, 20],
     ['Deluxe DIY Kit', 'berry', 79, null, 45, 'DIY Kits', 5, 'Twice the stems, four palettes to mix, and an illustrated 12-page booklet covering six petal shapes.', null, 0, 36],
     ['Forever Frame', 'cream', 189, null, 6, 'Home Decor', 4, 'A pressed-style bouquet mounted in a deep oak shadow box. Made to order in three to five days.', 'Premium', 0, 85]
@@ -403,11 +448,11 @@ async function seed() {
   }
 
   const faqs = [
-    ['What are your bouquets made from?', 'Every flower starts as a bundle of fuzzy craft pipe cleaners, hand-twisted into petals, leaves, and stems — no plastic moulds, no wire mesh, just colour and patience.'],
-    ['Do you ship internationally?', 'Yes — we ship across the EU, UK, and North America. Delivery is 3–7 business days within Europe and 6–12 business days internationally.'],
+    ['What are your bouquets made from?', 'Every flower starts as a bundle of fuzzy craft pipe cleaners, hand-twisted into petals, leaves, and stems. No plastic moulds, no wire mesh, just colour and patience.'],
+    ['Do you ship internationally?', 'Yes, we ship across the EU, UK, and North America. Delivery is 3–7 business days within Europe and 6–12 business days internationally.'],
     ['Will my bouquet really last forever?', 'With no water and no sunlight sensitivity, most bouquets stay vivid for years. We recommend keeping them out of direct sun to preserve colour longest.'],
     ['Can I customise the colours?', 'Absolutely. Choose a palette on any bouquet page, and for larger custom orders message us directly with your colours or occasion.'],
-    ['What comes in a DIY kit?', 'Pre-cut pipe cleaners in your chosen palette, a printed step-by-step pattern card, floral tape, and a wrap sheet — everything except scissors.'],
+    ['What comes in a DIY kit?', 'Pre-cut pipe cleaners in your chosen palette, a printed step-by-step pattern card, floral tape, and a wrap sheet: everything except scissors.'],
     ['How do I track my order?', 'Every order gets a number like FB-10021. Enter it with your email on the Track Order page and you will see exactly where it is.']
   ];
   for (const [i, [q, a]] of faqs.entries()) {
@@ -427,7 +472,7 @@ async function seed() {
 
   const reviews = [
     [1, 'Marie K.', 'Aarhus, DK', 5, 'I bought the Cherish Peonies for my mum and she still has them on her kitchen table eight months later. Genuinely beautiful craftsmanship.'],
-    [10, 'Owen T.', 'Manchester, UK', 5, 'Ordered a DIY kit as a rainy-day project with my daughter — the instructions were clear and the finished bouquet looked shockingly good.'],
+    [10, 'Owen T.', 'Manchester, UK', 5, 'Ordered a DIY kit as a rainy-day project with my daughter. The instructions were clear and the finished bouquet looked shockingly good.'],
     [5, 'Priya S.', 'Toronto, CA', 5, 'My partner is allergic to real flowers so this was the perfect workaround. The packaging alone felt like a gift.'],
     [2, 'Jonas B.', 'Odense, DK', 5, 'Arrived faster than promised and the lilac is even prettier in person. Already planning the next one.'],
     [7, 'Amelia R.', 'Dublin, IE', 5, 'Bought Pure Affection for our tenth anniversary. It is enormous and it is staying on the piano forever.']
@@ -448,7 +493,7 @@ async function seed() {
 
   console.log(withSamples
     ? '  Database seeded with sample products. Set SEED_SAMPLE_DATA=0 for an empty catalogue.'
-    : '  Database ready — empty catalogue, admin account created.');
+    : '  Database ready: empty catalogue, admin account created.');
 }
 
 /** Categories once stored an emoji; map the originals onto icon names. */

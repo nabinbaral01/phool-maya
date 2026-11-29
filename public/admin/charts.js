@@ -699,7 +699,7 @@ export function heatmap(target, cells, opts = {}) {
       cell.tabIndex = 0;
       const intensity = n === 0 ? 0 : Math.ceil((n / max) * (SEQ.length - 1));
       cell.style.background = n === 0 ? '#F7F0EC' : SEQ[intensity];
-      cell.setAttribute('aria-label', `${DOW[d]} ${b * 3}:00 — ${n} orders`);
+      cell.setAttribute('aria-label', `${DOW[d]} ${b * 3}:00: ${n} orders`);
 
       const show = (e) => {
         const box = cell.getBoundingClientRect();

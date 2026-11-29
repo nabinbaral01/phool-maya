@@ -36,7 +36,7 @@ export async function takeSnapshot(reason = 'manual') {
 
     const json = JSON.stringify(dump);
     if (Buffer.byteLength(json) > MAX_BYTES) {
-      console.warn('[snapshot] skipped — dump exceeds', MAX_BYTES, 'bytes');
+      console.warn('[snapshot] skipped: dump exceeds', MAX_BYTES, 'bytes');
       return null;
     }
 

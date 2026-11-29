@@ -63,7 +63,7 @@ const tag = (value) => `<span class="tag t-${esc(value)}">${esc(value)}</span>`;
 function delta(value, label = 'vs prev.') {
   const v = Number(value) || 0;
   const dir = v > 0.05 ? 'up' : v < -0.05 ? 'down' : 'flat';
-  const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '—';
+  const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '•';
   return `<span class="delta ${dir}">${arrow} ${Math.abs(v).toFixed(1)}%
     <span class="vs">${esc(label)}</span></span>`;
 }
@@ -622,7 +622,7 @@ async function viewAnalytics() {
     <div class="grid-wide">
       <div class="card">
         <div class="card-head"><div><h3>Visitors and page views</h3>
-          <div class="cap">First-party counts — no third-party trackers on the shop.</div></div></div>
+          <div class="cap">First-party counts, with no third-party trackers on the shop.</div></div></div>
         <div class="card-body"><div id="chartTraffic"></div></div>
       </div>
       <div class="card">
@@ -635,7 +635,7 @@ async function viewAnalytics() {
     <div class="grid-wide mt">
       <div class="card">
         <div class="card-head"><div><h3>When people order</h3>
-          <div class="cap">Orders by day and time of day — useful for planning making days.</div></div></div>
+          <div class="cap">Orders by day and time of day, useful for planning making days.</div></div></div>
         <div class="card-body"><div id="chartHeat"></div></div>
       </div>
       <div class="card">
@@ -906,7 +906,7 @@ let productFilter = { status: 'all', q: '' };
 async function viewProducts(params) {
   if (params?.get('status')) productFilter.status = params.get('status');
 
-  $('#view').innerHTML = pageHead('Products', 'Your catalogue — prices, stock and photos.',
+  $('#view').innerHTML = pageHead('Products', 'Your catalogue: prices, stock and photos.',
     `<button class="btn btn-ghost btn-sm" id="exportProducts">${icon('download', { size: 15 })} Export CSV</button>
      <button class="btn btn-primary btn-sm" id="newProduct">${icon('plus', { size: 15 })} New product</button>`) +
     `<div class="toolbar">
@@ -947,10 +947,10 @@ async function viewProducts(params) {
               <div class="cell-flex">
                 <span class="thumb-sm">${productArt(p)}</span>
                 <span><span class="strong">${esc(p.name)}</span>
-                  <div class="cell-sub">${esc(p.sku || '—')}</div></span>
+                  <div class="cell-sub">${esc(p.sku || 'No SKU')}</div></span>
               </div>
             </td>
-            <td>${esc(p.category || '—')}</td>
+            <td>${esc(p.category || 'No category')}</td>
             <td class="num">${money(p.price)}${p.old_price ? `<div class="cell-sub">was ${money(p.old_price)}</div>` : ''}</td>
             <td class="num">${money(p.cost)}</td>
             <td class="num">${p.stock <= threshold ? `<span class="tag t-low">${p.stock}</span>` : p.stock}</td>
@@ -1146,7 +1146,7 @@ function editProduct(p, categories) {
     $('#photoHelp').textContent = full
       ? `That's the maximum of ${MAX_PHOTOS} photos.`
       : photos.length
-        ? `${photos.length} of ${MAX_PHOTOS} photos. The first is the cover — use ★ to change it.`
+        ? `${photos.length} of ${MAX_PHOTOS} photos. The first is the cover. Use ★ to change it.`
         : 'JPG, PNG or WebP, up to 6 MB each. You can pick several at once. Square photos look best.';
   };
 
@@ -1213,7 +1213,7 @@ function editProduct(p, categories) {
     const cost = Number($('#pCost').value) || 0;
     const help = $('#costHelp');
     if (cost > price && price > 0) {
-      help.textContent = `This loses ${money(cost - price)} on every sale — check the cost.`;
+      help.textContent = `This loses ${money(cost - price)} on every sale. Check the cost.`;
       help.style.color = 'var(--critical)';
       help.style.fontWeight = '800';
     } else if (price > 0 && cost > 0) {
@@ -1319,11 +1319,11 @@ async function viewCustomers() {
         <tbody>${d.customers.map((c) => `
           <tr class="row-link" data-customer="${c.id}">
             <td class="pick-col">${rowCheck(c.id)}</td>
-            <td class="strong">${esc(c.name || '—')}<div class="cell-sub">${esc(c.email)}</div></td>
-            <td>${esc([c.city, c.country].filter(Boolean).join(', ') || '—')}</td>
+            <td class="strong">${esc(c.name || 'No name')}<div class="cell-sub">${esc(c.email)}</div></td>
+            <td>${esc([c.city, c.country].filter(Boolean).join(', ') || 'Not given')}</td>
             <td class="num">${c.orders}</td>
             <td class="num strong">${money(c.spent)}</td>
-            <td>${c.last_order ? esc(dateOnly(c.last_order)) : '—'}</td>
+            <td>${c.last_order ? esc(dateOnly(c.last_order)) : 'Never'}</td>
             <td><button class="btn btn-ghost btn-sm">Open</button></td>
           </tr>`).join('')}
       </tbody></table>`
@@ -1408,7 +1408,7 @@ async function openCustomer(id) {
           </table>
         </div>
         <p style="font-size:12.5px;color:var(--ink-3);margin-top:12px;line-height:1.6">
-          Email: <strong>${esc(c.email)}</strong> — this is how the customer signs in to track orders,
+          Email: <strong>${esc(c.email)}</strong>. This is how the customer signs in to track orders,
           so it cannot be edited here.</p>
       </div>
     </div>`,
@@ -1450,7 +1450,7 @@ async function viewCoupons() {
             <td class="pick-col">${rowCheck(c.id)}</td>
             <td class="strong" style="font-family:ui-monospace,monospace">${esc(c.code)}</td>
             <td>${c.type === 'percent' ? `${c.value}% off` : `${money(c.value)} off`}</td>
-            <td class="num">${c.min_subtotal ? money(c.min_subtotal) : '—'}</td>
+            <td class="num">${c.min_subtotal ? money(c.min_subtotal) : 'None'}</td>
             <td class="num">${c.used_count}${c.max_uses ? ` / ${c.max_uses}` : ''}</td>
             <td>${c.expires_at ? esc(dateOnly(c.expires_at)) : 'Never'}</td>
             <td>${c.active ? tag('active') : tag('hidden')}</td>
@@ -1490,7 +1490,7 @@ function editCoupon(c) {
           ${isNew ? '' : 'disabled'} maxlength="30" placeholder="SPRING20"
           style="text-transform:uppercase;font-family:ui-monospace,monospace">
         ${isNew ? '<span class="help">Customers type this at checkout.</span>'
-          : '<span class="help">Codes cannot be renamed — create a new one instead.</span>'}
+          : '<span class="help">Codes cannot be renamed. Create a new one instead.</span>'}
       </div>
       <div class="field-row">
         <label for="cuType">Type</label>
@@ -1739,7 +1739,7 @@ async function viewContent() {
       <div class="card" style="margin-bottom:18px">
         <div class="card-head">
           <div><h3>Home page slideshow</h3>
-            <div class="cap">The big photos at the top of your shop. Drag is not needed —
+            <div class="cap">The big photos at the top of your shop. Drag is not needed:
               use the arrows to reorder.</div></div>
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
             <label class="check" style="gap:7px">
@@ -1780,7 +1780,7 @@ async function viewContent() {
               here but are skipped on the shop.</p>`
             : `<div class="empty" style="padding:32px 20px">
                  ${icon('camera', { size: 34, stroke: 1.5 })}
-                 <p style="margin-top:10px">No slideshow photos yet — the shop shows a drawn
+                 <p style="margin-top:10px">No slideshow photos yet, so the shop shows a drawn
                  bouquet instead. Add a photo to replace it.</p>
                </div>`}
         </div>
@@ -2016,7 +2016,7 @@ function editCategory(c, reload) {
   if (!isNew) $('#delCat').onclick = async () => {
     closeModal();
     if (!await confirmAction('Delete this category?',
-      `Products in "${c.name}" are kept — they simply become uncategorised.`)) return;
+      `Products in "${c.name}" are kept. They simply become uncategorised.`)) return;
     await api('/api/admin/categories/' + c.id, { method: 'DELETE' });
     toast('Category deleted.');
     reload();
@@ -2078,7 +2078,7 @@ async function viewSettings() {
             <button class="btn btn-ghost" type="button" id="logoRemove">Use placeholder</button>
           </div>
           <span class="help" style="display:block;margin-top:8px">JPG, PNG or WebP, up to 6 MB.
-            Saved straight away — no need to press Save settings.</span>
+            Saved straight away, so there is no need to press Save settings.</span>
           <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden>
         </div>
       </div>
@@ -2142,7 +2142,7 @@ async function viewSettings() {
         <div class="card-body">
           <p style="color:var(--ink-2);line-height:1.7;font-size:13.5px;margin-bottom:16px">
             Generate a few months of realistic orders, customers and traffic so every chart has
-            something to show — then clear it in one click before you go live.</p>
+            something to show, then clear it in one click before you go live.</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap">
             <button class="btn btn-ghost" id="genDemo">Generate 120 days of samples</button>
             <button class="btn btn-danger" id="clearDemo">Clear all orders &amp; analytics</button>
@@ -2241,7 +2241,7 @@ async function viewSettings() {
     $('#backupList').innerHTML = backups.length ? `
       <p class="help" style="margin-bottom:12px">
         Each snapshot is a full copy of your shop as JSON. To put deleted rows back,
-        download one and run <code>npm run import &lt;file&gt;</code> — it re-inserts
+        download one and run <code>npm run import &lt;file&gt;</code>. It re-inserts
         anything missing and leaves everything else alone.</p>
       <div style="max-height:260px;overflow-y:auto">
         ${backups.map((b) => `

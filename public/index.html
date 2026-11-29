@@ -5,34 +5,50 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Maya Flora | Handmade Pipe Cleaner Flowers That Never Fade</title>
 <meta name="description" content="Hand-twisted pipe cleaner bouquets that never wilt. Allergy-free, pet-safe, and made to order in small batches.">
+<meta name="theme-color" content="#17591F">
 <link rel="icon" href="/img/bouquet.svg?seed=7&palette=rose&count=3&size=64">
+
+<!-- Start the shop data and every script at once instead of discovering them one by one. -->
+<link rel="preload" href="/api/shop/bootstrap" as="fetch" crossorigin="anonymous">
+<link rel="preload" href="/api/shop/rates" as="fetch" crossorigin="anonymous">
+<link rel="modulepreload" href="/js/site.js">
+<link rel="modulepreload" href="/js/i18n.js">
+<link rel="modulepreload" href="/js/bouquet.js">
+<link rel="modulepreload" href="/js/icons.js">
+
+<!-- Fonts load without holding up the first paint; text shows in a system font until they arrive. -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,500;1,9..144,600&family=Nunito+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,500;1,9..144,600&family=Nunito+Sans:wght@400;500;600;700;800&display=swap"
+      onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,500;1,9..144,600&family=Nunito+Sans:wght@400;500;600;700;800&display=swap"></noscript>
 <link rel="stylesheet" href="/css/site.css">
 </head>
 <body>
 
-<div class="announce" id="announce"></div>
+<div class="announce" id="announce" hidden></div>
 
 <header>
   <div class="nav">
-    <a href="/" class="logo" data-link><span class="logo-mark" aria-hidden="true"><span class="logo-ph">Logo</span><img src="/img/logo.svg" alt="" onerror="this.remove()"></span><span id="brandName">Maya Flora</span></a>
+    <a href="/" class="logo" data-link><span class="logo-mark" aria-hidden="true"><span class="logo-ph">Logo</span><img src="/img/logo.svg" alt="" width="40" height="40" onerror="this.remove()"></span><span id="brandName">Maya Flora</span></a>
     <nav class="links" id="navLinks">
-      <a href="/" data-link data-route="/">Home</a>
-      <a href="/shop" data-link data-route="/shop">Shop</a>
-      <a href="/shop?category=diy-kits" data-link>DIY Kits</a>
-      <a href="/track" data-link data-route="/track">Track Order</a>
-      <a href="/contact" data-link data-route="/contact">Contact</a>
+      <a href="/" data-link data-route="/" data-i18n="Home">Home</a>
+      <a href="/shop" data-link data-route="/shop" data-i18n="Shop">Shop</a>
+      <a href="/shop?category=diy-kits" data-link data-i18n="DIY Kits">DIY Kits</a>
+      <a href="/track" data-link data-route="/track" data-i18n="Track Order">Track Order</a>
+      <a href="/contact" data-link data-route="/contact" data-i18n="Contact">Contact</a>
+      <!-- Phones: the language choice lives in the menu, where there is room for it. -->
+      <select class="currency-sel lang-sel lang-sel-menu" aria-label="Language" data-i18n-aria="Language"></select>
     </nav>
     <div class="nav-right">
-      <select class="currency-sel" id="currencySel" aria-label="Currency" hidden></select>
-      <button class="icon-btn" id="cartBtn" aria-label="Open basket">
+      <select class="currency-sel lang-sel lang-sel-bar" aria-label="Language" data-i18n-aria="Language"></select>
+      <select class="currency-sel" id="currencySel" aria-label="Currency" data-i18n-aria="Currency" hidden></select>
+      <button class="icon-btn" id="cartBtn" aria-label="Open basket" data-i18n-aria="Open basket">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
           stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 8 4"/><path d="m19 11-3-7"/><path d="M2 11h20"/><path d="m3.6 11 1.5 7.4A2 2 0 0 0 7.06 20h9.88a2 2 0 0 0 1.96-1.6L20.4 11"/><path d="m9 14 .5 3"/><path d="m15 14-.5 3"/></svg>
         <span class="cart-count" id="cartCount" hidden>0</span>
       </button>
-      <button class="icon-btn menu-toggle" id="menuToggle" aria-label="Menu" aria-expanded="false">
+      <button class="icon-btn menu-toggle" id="menuToggle" aria-label="Menu" data-i18n-aria="Menu" aria-expanded="false">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
           stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
       </button>
@@ -50,25 +66,25 @@
       <div class="social-row" id="socialRow"></div>
     </div>
     <div>
-      <h4>Shop</h4>
+      <h4 data-i18n="Shop">Shop</h4>
       <div class="flinks">
-        <a href="/shop" data-link>All Bouquets</a>
-        <a href="/shop?sort=newest" data-link>New Arrivals</a>
-        <a href="/shop?category=diy-kits" data-link>DIY Kits</a>
-        <a href="/shop?category=home-decor" data-link>Home Decor</a>
+        <a href="/shop" data-link data-i18n="All Bouquets">All Bouquets</a>
+        <a href="/shop?sort=newest" data-link data-i18n="New Arrivals">New Arrivals</a>
+        <a href="/shop?category=diy-kits" data-link data-i18n="DIY Kits">DIY Kits</a>
+        <a href="/shop?category=home-decor" data-link data-i18n="Home Decor">Home Decor</a>
       </div>
     </div>
     <div>
-      <h4>Support</h4>
+      <h4 data-i18n="Support">Support</h4>
       <div class="flinks">
-        <a href="/contact" data-link>Contact Us</a>
-        <a href="/track" data-link>Track Order</a>
-        <a href="/#faq" data-link>FAQ</a>
-        <a href="/admin">Shop Admin</a>
+        <a href="/contact" data-link data-i18n="Contact Us">Contact Us</a>
+        <a href="/track" data-link data-i18n="Track Order">Track Order</a>
+        <a href="/#faq" data-link data-i18n="FAQ">FAQ</a>
+        <a href="/admin" data-i18n="Shop Admin">Shop Admin</a>
       </div>
     </div>
     <div>
-      <h4>Get in touch</h4>
+      <h4 data-i18n="Get in touch">Get in touch</h4>
       <div class="contact-line" id="footEmail"></div>
       <div class="contact-line" id="footAddr"></div>
       <div class="contact-line" id="footHours"></div>
@@ -76,16 +92,16 @@
   </div>
   <div class="bottom-row">
     <span id="footCopy"></span>
-    <span>Secure card payments by Stripe</span>
+    <span data-i18n="Secure card payments by Stripe">Secure card payments by Stripe</span>
   </div>
 </footer>
 
 <div class="scrim" id="scrim"></div>
 
-<aside class="drawer" id="cartDrawer" aria-label="Basket">
+<aside class="drawer" id="cartDrawer" aria-label="Basket" data-i18n-aria="Basket">
   <div class="drawer-head">
-    <h3>Your basket</h3>
-    <button class="icon-btn" id="cartClose" aria-label="Close basket">
+    <h3 data-i18n="Your basket">Your basket</h3>
+    <button class="icon-btn" id="cartClose" aria-label="Close basket" data-i18n-aria="Close basket">
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
         stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
     </button>

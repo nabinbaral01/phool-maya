@@ -553,7 +553,7 @@ export function registerAdminRoutes(router) {
     const ids = (Array.isArray(b.ids) ? b.ids : []).map((i) => intOr(i, 0)).filter(Boolean);
 
     if (!ids.length) return fail(res, 400, 'Nothing was selected.');
-    if (ids.length > 500) return fail(res, 400, 'Too many rows at once — select up to 500.');
+    if (ids.length > 500) return fail(res, 400, 'Too many rows at once. Select up to 500.');
 
     // Reject unknown targets before doing any work — otherwise a bad request
     // still costs a snapshot.
@@ -632,7 +632,7 @@ export function registerAdminRoutes(router) {
               }
             }
             message = hidden
-              ? `${plural(hidden, 'product is', 'products are')} on past orders, so ${hidden === 1 ? 'it was' : 'they were'} hidden from the shop instead of deleted — that keeps your sales figures correct.${affected ? ` ${plural(affected, 'other was', 'others were')} deleted.` : ''}`
+              ? `${plural(hidden, 'product is', 'products are')} on past orders, so ${hidden === 1 ? 'it was' : 'they were'} hidden from the shop instead of deleted. That keeps your sales figures correct.${affected ? ` ${plural(affected, 'other was', 'others were')} deleted.` : ''}`
               : `${plural(affected, 'product', 'products')} deleted.`;
             break;
           }
@@ -678,10 +678,10 @@ export function registerAdminRoutes(router) {
         }
       });
     } catch (err) {
-      return fail(res, 400, err.message || 'Bulk action failed — nothing was changed.');
+      return fail(res, 400, err.message || 'Bulk action failed, so nothing was changed.');
     }
 
-    await logActivity(req.admin, `bulk_${entity}_${action}`, `${ids.length} selected · ${value || '—'}`);
+    await logActivity(req.admin, `bulk_${entity}_${action}`, `${ids.length} selected · ${value || 'none'}`);
     ok(res, { affected, message, snapshot: snapshot?.id ?? null });
   });
 
@@ -1140,7 +1140,7 @@ export function registerAdminRoutes(router) {
       // RESTART IDENTITY so order numbers begin again from the first one.
       await exec('TRUNCATE order_items, order_events, orders, customers, events, activity_log RESTART IDENTITY');
       await logActivity(req.admin, 'shop_reset', 'Orders, customers and analytics reset');
-      return ok(res, { message: 'Shop reset — orders, customers and analytics cleared. A snapshot was saved first.' });
+      return ok(res, { message: 'Shop reset: orders, customers and analytics cleared. A snapshot was saved first.' });
     }
     const made = await generateDemoData(Math.min(180, intOr(b.days, 60)));
     await logActivity(req.admin, 'demo_seed', `${made.orders} sample orders`);
