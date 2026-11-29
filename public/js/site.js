@@ -696,13 +696,6 @@ function mountGallery(products) {
       ${p.in_stock ? '' : `<span class="gtile-out">${t('Sold out')}</span>`}
     </button>`;
 
-  // Two passes of the same products: the second is the runway the first wraps
-  // into. With only a handful of bouquets the strip does not overflow, so a
-  // second pass would just show every photo twice side by side — render once
-  // and leave it still.
-  const TILE = 250;   // tile width plus gap, near enough for this decision
-  const SHELL = 1180; // the page's content column
-
   // A showcase of one or two photos is just the grid below it repeated, so the
   // whole section waits until there is enough to actually show off.
   const section = strip.closest('.gallery-section');
@@ -712,18 +705,18 @@ function mountGallery(products) {
   }
   if (section) section.hidden = false;
 
-  // When the strip does not overflow it sits in the content column, so the
-  // decision has to be measured against that width, not the whole window.
-  const contentWidth = Math.min(strip.clientWidth, SHELL - 48);
-  const loops = products.length * TILE > contentWidth;
+  // A few bouquets would leave most of the row empty and the strip standing
+  // still. Repeat them until one pass is wider than the screen, so there is
+  // always a full, gently drifting row. The pass is then rendered twice: the
+  // second copy is the runway the first wraps into without a visible jump.
+  const TILE = window.matchMedia('(max-width: 720px)').matches ? 202 : 250; // tile + gap
+  const reps = Math.max(1, Math.ceil((strip.clientWidth + TILE) / (products.length * TILE)));
+  const pass = Array.from({ length: reps }, () => products).flat();
+  const loops = true;
 
-  strip.innerHTML = (loops ? [...products, ...products] : products).map(tile).join('');
-  // A strip that does not scroll should line up with the heading above it
-  // instead of running to the window edges, so the section is flagged too.
-  strip.classList.toggle('is-static', !loops);
-  section?.classList.toggle('is-static', !loops);
+  strip.innerHTML = [...pass, ...pass].map(tile).join('');
 
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches || !loops;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let paused = reduced;
   let raf = null;
   let last = 0;
