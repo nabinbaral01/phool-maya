@@ -952,12 +952,34 @@ footer::before {
 }
 
 /* Checkout: country is fixed to Denmark, with a note for buyers abroad */
-#coCountry:disabled { opacity: 1; color: var(--mocha); cursor: default; background-image: none; }
+#coCountry:disabled { opacity: 1; color: var(--mocha); cursor: default; background-image: none; appearance: none; -webkit-appearance: none; }
 .ship-abroad {
-  margin-top: 8px; padding: 10px 12px; border-radius: 10px;
-  background: var(--rose-light); color: var(--heading); font-size: 13px; line-height: 1.5;
+  display: flex; gap: 14px; align-items: flex-start;
+  margin-top: 12px; padding: 16px 18px;
+  background: var(--cream); border: 1px solid var(--rose-light);
+  border-left: 4px solid var(--rose-deep); border-radius: 14px;
 }
-.ship-abroad a { color: var(--rose-deep); font-weight: 800; text-decoration: underline; }
+.sa-ico {
+  flex: none; width: 40px; height: 40px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--rose-light); color: var(--rose-deep);
+}
+.sa-body { min-width: 0; }
+.sa-title { font-weight: 800; font-size: 15px; color: var(--heading); margin: 2px 0 4px; }
+.sa-body p { font-size: 13.5px; line-height: 1.55; color: var(--mocha-soft); margin: 0; }
+.sa-btn {
+  display: inline-flex; align-items: center; gap: 8px; margin-top: 12px;
+  padding: 9px 16px; border-radius: 999px;
+  background: var(--rose-deep); color: #fff; font-weight: 800; font-size: 13.5px;
+  box-shadow: 0 6px 16px -6px rgba(27, 107, 35, .55);
+  transition: transform .15s, box-shadow .15s;
+}
+.sa-btn:hover { transform: translateY(-1px); box-shadow: 0 9px 20px -6px rgba(27, 107, 35, .6); }
+.sa-btn svg { flex: none; }
+@media (max-width: 420px) {
+  .ship-abroad { padding: 14px; gap: 12px; }
+  .sa-btn { width: 100%; justify-content: center; }
+}
 
 /* ---------- Photo strip tiles: full names, price underneath ---------- */
 .gtile-info { flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 16px 15px; }

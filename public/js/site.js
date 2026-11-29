@@ -1253,10 +1253,18 @@ const PAYMENT_LABELS = {
  */
 function shipAbroadNote() {
   const digits = String(state.settings.phone || '').replace(/\D/g, '');
-  const link = digits.length >= 8
-    ? `<a href="https://wa.me/${digits}" target="_blank" rel="noopener">${t('message us on WhatsApp')}</a>`
-    : t('message us on WhatsApp');
-  return t('We deliver within Denmark only. If you are buying from another country, please {link}.', { link });
+  // A plain chat bubble; the WhatsApp name sits on the button itself.
+  const chat = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>`;
+  return `
+    <div class="sa-ico">${icon('truck', { size: 20 })}</div>
+    <div class="sa-body">
+      <div class="sa-title">${t('We deliver within Denmark only')}</div>
+      <p>${t('Buying from another country? Message us and we will arrange delivery with you.')}</p>
+      ${digits.length >= 8 ? `<a class="sa-btn" href="https://wa.me/${digits}" target="_blank" rel="noopener">
+        ${chat}<span>${t('Message us on WhatsApp')}</span></a>` : ''}
+    </div>`;
 }
 
 /** The "Your order" box: items, subtotal, discount, shipping and total. */

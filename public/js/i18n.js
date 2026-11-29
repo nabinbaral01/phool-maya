@@ -204,9 +204,10 @@ const DA = {
   'City *': 'By *',
   'Denmark': 'Danmark',
   'A Danish postcode has 4 digits.': 'Et dansk postnummer har 4 cifre.',
-  'message us on WhatsApp': 'skriv til os på WhatsApp',
-  'We deliver within Denmark only. If you are buying from another country, please {link}.':
-    'Vi leverer kun i Danmark. Køber du fra et andet land, så {link}.',
+  'We deliver within Denmark only': 'Vi leverer kun i Danmark',
+  'Buying from another country? Message us and we will arrange delivery with you.':
+    'Køber du fra et andet land? Skriv til os, så aftaler vi levering med dig.',
+  'Message us on WhatsApp': 'Skriv til os på WhatsApp',
   'Please enter your street address.': 'Indtast din adresse.',
   'Please enter a Danish postcode (4 digits).': 'Indtast et dansk postnummer (4 cifre).',
   'Please enter your city.': 'Indtast din by.',
