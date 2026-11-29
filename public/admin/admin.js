@@ -72,6 +72,107 @@ function delta(value, label = 'vs prev.') {
 // drawing directly at 40px turns the petals into an unreadable blob.
 const ART = 240;
 
+/* ------------------------------------------------------------------ */
+/* Photo uploads: shrink in the browser before sending                  */
+/* ------------------------------------------------------------------ */
+
+const fileSize = (bytes) => bytes >= 1_000_000
+  ? `${(bytes / 1_048_576).toFixed(1)} MB`
+  : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} bytes`;
+
+/** Vercel refuses request bodies over 4.5 MB, so stay safely under it. */
+const UPLOAD_LIMIT = 4_400_000;
+/** Phone photos can be big; anything up to this is worth trying to shrink. */
+const INPUT_LIMIT = 40_000_000;
+
+async function decodeImage(file) {
+  // createImageBitmap applies the photo's EXIF rotation, so portraits stay upright.
+  if ('createImageBitmap' in window) {
+    try { return await createImageBitmap(file); } catch { /* fall back to <img> */ }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return img;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const toBlob = (canvas, type, quality) =>
+  new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+
+/**
+ * Resize a photo so its longest side is at most `maxSide` and re-save it as
+ * WebP (JPEG where the browser cannot write WebP). A 4 MB phone photo usually
+ * comes out at 150–400 KB and looks the same on the shop.
+ * Returns the original file when shrinking would not help.
+ */
+async function compressImage(file, { maxSide = 1600, quality = 0.82, keepAlpha = false } = {}) {
+  // Animated GIFs would lose their animation on a canvas.
+  if (file.type === 'image/gif') return file;
+
+  let img;
+  try { img = await decodeImage(file); }
+  catch { return file; } // e.g. HEIC in a browser that cannot read it: let the server decide
+  const w = img.width || img.naturalWidth;
+  const h = img.height || img.naturalHeight;
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  // Already small in both pixels and bytes: nothing to gain.
+  if (scale === 1 && file.size < 400_000) return file;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  let out = await toBlob(canvas, 'image/webp', quality);
+  if (!out || out.type !== 'image/webp') {
+    // No WebP encoder (older Safari). JPEG has no transparency, so a logo
+    // keeps PNG; a photo goes to JPEG on a white background.
+    if (keepAlpha) out = await toBlob(canvas, 'image/png');
+    else {
+      ctx.globalCompositeOperation = 'destination-over';
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      out = await toBlob(canvas, 'image/jpeg', quality);
+    }
+  }
+  img.close?.();
+  return out && out.size < file.size ? out : file;
+}
+
+/**
+ * Compress (see above) and upload one photo. Returns the stored URL plus the
+ * sizes before and after, for the confirmation message.
+ */
+async function uploadPhoto(file, options) {
+  if (!file.type.startsWith('image/') && !/\.(heic|heif)$/i.test(file.name))
+    throw new Error('That file is not an image.');
+  if (file.size > INPUT_LIMIT) throw new Error(`That photo is over ${fileSize(INPUT_LIMIT)}.`);
+
+  const small = await compressImage(file, options);
+  if (small.size > UPLOAD_LIMIT)
+    throw new Error(`That photo is still ${fileSize(small.size)} after shrinking. Try saving it as a JPG first.`);
+
+  // The raw image is the body; no multipart wrapper needed.
+  const res = await fetch('/api/admin/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': small.type || file.type || 'application/octet-stream' },
+    body: small
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Upload failed');
+  return { url: data.url, before: file.size, after: data.bytes ?? small.size };
+}
+
+const savedNote = (r) => r.before > r.after
+  ? `${fileSize(r.before)} → ${fileSize(r.after)}` : fileSize(r.after);
+
 const productArt = (p) => p.image_url
   ? `<img src="${esc(p.image_url)}" alt="" style="width:100%;height:100%;object-fit:cover">`
   : `<svg viewBox="0 0 ${ART} ${ART}" style="width:100%;height:100%" aria-hidden="true">${
@@ -1025,7 +1126,7 @@ function editProduct(p, categories) {
           <div class="dz-preview" id="artPreview">${productArt(d)}</div>
           <div class="dz-overlay"><span>${icon('camera', { size: 26, stroke: 1.6 })}</span>Drop photos here</div>
         </div>
-        <input type="file" id="pFile" accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+        <input type="file" id="pFile" accept="image/*,.heic,.heif"
                multiple hidden>
 
         <div class="photo-strip" id="photoStrip"></div>
@@ -1147,7 +1248,7 @@ function editProduct(p, categories) {
       ? `That's the maximum of ${MAX_PHOTOS} photos.`
       : photos.length
         ? `${photos.length} of ${MAX_PHOTOS} photos. The first is the cover. Use ★ to change it.`
-        : 'JPG, PNG or WebP, up to 6 MB each. You can pick several at once. Square photos look best.';
+        : 'Any size photo: it is shrunk automatically before upload so the shop stays fast. You can pick several at once. Square photos look best.';
   };
 
   /* --- upload: one request per file, in the order they were picked --- */
@@ -1162,20 +1263,14 @@ function editProduct(p, categories) {
     zone.classList.add('busy');
     $('#pickPhoto').disabled = true;
     let added = 0;
+    let before = 0, after = 0;
     for (const [n, file] of files.slice(0, room).entries()) {
-      if (!file.type.startsWith('image/')) { toast(`${file.name} is not an image.`, 'error'); continue; }
-      if (file.size > 6_000_000) { toast(`${file.name} is larger than 6 MB.`, 'error'); continue; }
-      $('#photoHelp').textContent = `Uploading ${n + 1} of ${Math.min(files.length, room)}…`;
+      $('#photoHelp').textContent = `Shrinking and uploading ${n + 1} of ${Math.min(files.length, room)}…`;
       try {
-        // The raw file is the body — no multipart wrapper needed.
-        const res = await fetch('/api/admin/upload', {
-          method: 'POST',
-          headers: { 'Content-Type': file.type || 'application/octet-stream' },
-          body: file
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Upload failed');
-        photos.push(data.url);
+        const r = await uploadPhoto(file, { maxSide: 1600 });
+        photos.push(r.url);
+        before += r.before;
+        after += r.after;
         added++;
         repaint();
       } catch (err) {
@@ -1185,7 +1280,7 @@ function editProduct(p, categories) {
     zone.classList.remove('busy');
     $('#pFile').value = '';
     repaint();
-    if (added) toast(`${added} photo${added === 1 ? '' : 's'} added. Remember to save.`);
+    if (added) toast(`${added} photo${added === 1 ? '' : 's'} added (${savedNote({ before, after })}). Remember to save.`);
   }
 
   $('#photoStrip').addEventListener('click', (e) => {
@@ -1751,7 +1846,7 @@ async function viewContent() {
             <button class="btn btn-ghost btn-sm" id="saveInterval">Save</button>
             <button class="btn btn-primary btn-sm" id="addSlide">
               ${icon('camera', { size: 14 })} Add photo</button>
-            <input type="file" id="slideFile" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" hidden>
+            <input type="file" id="slideFile" accept="image/*,.heic,.heif" hidden>
           </div>
         </div>
         <div class="card-body">
@@ -1833,23 +1928,17 @@ async function viewContent() {
 
     $('#slideFile').addEventListener('change', async (e) => {
       const file = e.target.files[0];
+      e.target.value = '';
       if (!file) return;
-      if (file.size > 6_000_000) return toast('That image is larger than 6 MB.', 'error');
       const btn = $('#addSlide');
       btn.disabled = true;
       btn.textContent = 'Uploading…';
       try {
-        const res = await fetch('/api/admin/upload', {
-          method: 'POST',
-          headers: { 'Content-Type': file.type || 'application/octet-stream' },
-          body: file
-        });
-        const up = await res.json();
-        if (!res.ok) throw new Error(up.error || 'Upload failed');
+        const up = await uploadPhoto(file, { maxSide: 1800 });
         const r = await api('/api/admin/hero-slides', {
           method: 'POST', body: JSON.stringify({ image_url: up.url })
         });
-        toast(r.message);
+        toast(`${r.message} (${savedNote(up)})`);
         load();
       } catch (err) {
         toast(err.message, 'error');
@@ -2077,9 +2166,9 @@ async function viewSettings() {
             <button class="btn btn-primary" type="button" id="logoUpload">Upload logo</button>
             <button class="btn btn-ghost" type="button" id="logoRemove">Use placeholder</button>
           </div>
-          <span class="help" style="display:block;margin-top:8px">JPG, PNG or WebP, up to 6 MB.
+          <span class="help" style="display:block;margin-top:8px">Any image; it is shrunk to logo size automatically.
             Saved straight away, so there is no need to press Save settings.</span>
-          <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden>
+          <input type="file" id="logoFile" accept="image/*" hidden>
         </div>
       </div>
     </div>
@@ -2173,20 +2262,14 @@ async function viewSettings() {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 6_000_000) return toast('That image is larger than 6 MB.', 'error');
     const btn = $('#logoUpload');
     btn.disabled = true;
     btn.textContent = 'Uploading…';
     try {
-      const res = await fetch('/api/admin/upload', {
-        method: 'POST',
-        headers: { 'Content-Type': file.type || 'application/octet-stream' },
-        body: file
-      });
-      const up = await res.json();
-      if (!res.ok) throw new Error(up.error || 'Upload failed');
+      // The logo shows small; 512px is plenty, and a transparent background is kept.
+      const up = await uploadPhoto(file, { maxSide: 512, quality: 0.9, keepAlpha: true });
       await saveLogo(up.url);
-      toast('Logo updated.');
+      toast(`Logo updated (${savedNote(up)}).`);
     } catch (err) {
       toast(err.message, 'error');
     } finally {
