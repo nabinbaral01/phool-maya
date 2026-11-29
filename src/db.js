@@ -242,6 +242,8 @@ export const DEFAULT_SETTINGS = {
   hero_body: 'Hand-twisted pipe cleaner bouquets with no water, no wilting and no pollen. Just soft, fuzzy colour that sits on the shelf for years.',
   hero_interval: '10',
   logo_url: '',
+  // Danish company registration number, shown in the footer.
+  cvr: '46947029',
   // Product page: one item per line; leave empty to hide the row.
   product_badges: 'No water needed\nPet safe\nShips in 2–4 days',
   product_trust: 'Hand-twisted in small batches\n{shipping}\n14-day returns',

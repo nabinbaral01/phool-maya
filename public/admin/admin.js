@@ -2122,6 +2122,7 @@ const SETTING_GROUPS = [
     ['tagline', 'Tagline', 'text'],
     ['announcement', 'Announcement bar', 'text'],
     ['about', 'Footer blurb', 'textarea'],
+    ['cvr', 'CVR number (shown in the footer)', 'text'],
     ['hero_title', 'Home page headline', 'text']
   ]],
   ['Product page', [

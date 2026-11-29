@@ -1783,7 +1783,7 @@ function paintChrome() {
   $('#footAddr').innerHTML = icon('pin', { size: 15 }) + ' ' + esc(s.address);
   $('#footHours').innerHTML = icon('clock', { size: 15 }) + ' ' + esc(s.hours);
   $('#footCopy').textContent = t('© {year} {shop}. All bouquets handmade to order.',
-    { year: new Date().getFullYear(), shop: s.shop_name });
+    { year: new Date().getFullYear(), shop: s.shop_name }) + (s.cvr ? ` CVR-nr: ${s.cvr}` : '');
 
   const socials = ['instagram', 'facebook', 'tiktok', 'pinterest'];
   const configured = socials.filter((k) => s[k] && s[k] !== '#');

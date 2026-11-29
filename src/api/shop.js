@@ -213,6 +213,7 @@ export function registerShopRoutes(router) {
         stripe_ready: stripeEnabled(),
         hero_interval: Math.min(120, Math.max(2, Number(s.hero_interval) || 10)),
         logo_url: s.logo_url || '',
+        cvr: s.cvr || '',
         product_badges: lines(s.product_badges),
         product_trust: lines(s.product_trust),
         currency_code: String(s.currency_code || 'USD').toUpperCase()
