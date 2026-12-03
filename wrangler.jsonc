@@ -18,6 +18,12 @@
     "run_worker_first": ["/api/*", "/media/*", "/img/bouquet.svg"]
   },
 
+  // The shop's domain. Both names are attached as Workers custom domains.
+  "routes": [
+    { "pattern": "mayaflora.dk", "custom_domain": true },
+    { "pattern": "www.mayaflora.dk", "custom_domain": true }
+  ],
+
   "vars": {
     "SECURE_COOKIES": "1"
   },
