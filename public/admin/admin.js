@@ -167,6 +167,19 @@ async function uploadPhoto(file, options) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Upload failed');
+
+  // A card-size copy too, so product grids download ~40 KB per photo instead
+  // of the full one. Optional: if it fails, the shop just uses the full photo.
+  if (options?.cardSize && data.url?.startsWith('/media/')) {
+    try {
+      const card = await compressImage(file, { maxSide: options.cardSize, quality: 0.78 });
+      if (card !== file && card.size < small.size) {
+        await fetch('/api/admin/upload?small_of=' + encodeURIComponent(data.url), {
+          method: 'POST', headers: { 'Content-Type': card.type }, body: card
+        });
+      }
+    } catch { /* the full-size photo is enough on its own */ }
+  }
   return { url: data.url, before: file.size, after: data.bytes ?? small.size };
 }
 
@@ -1267,7 +1280,7 @@ function editProduct(p, categories) {
     for (const [n, file] of files.slice(0, room).entries()) {
       $('#photoHelp').textContent = `Shrinking and uploading ${n + 1} of ${Math.min(files.length, room)}…`;
       try {
-        const r = await uploadPhoto(file, { maxSide: 1600 });
+        const r = await uploadPhoto(file, { maxSide: 1600, cardSize: 560 });
         photos.push(r.url);
         before += r.before;
         after += r.after;
@@ -1934,7 +1947,7 @@ async function viewContent() {
       btn.disabled = true;
       btn.textContent = 'Uploading…';
       try {
-        const up = await uploadPhoto(file, { maxSide: 1800 });
+        const up = await uploadPhoto(file, { maxSide: 1800, cardSize: 720 });
         const r = await api('/api/admin/hero-slides', {
           method: 'POST', body: JSON.stringify({ image_url: up.url })
         });

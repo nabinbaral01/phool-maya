@@ -18,3 +18,8 @@ data/*.json
 
 .vercel
 .env*
+
+# Cloudflare
+.wrangler/
+.dev.vars
+.secrets.json

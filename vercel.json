@@ -6,14 +6,6 @@
       "maxDuration": 30
     }
   },
-  "images": {
-    "sizes": [96, 160, 320, 480, 640, 960, 1280, 1920],
-    "formats": ["image/avif", "image/webp"],
-    "minimumCacheTTL": 2678400,
-    "remotePatterns": [
-      { "protocol": "https", "hostname": "*.public.blob.vercel-storage.com" }
-    ]
-  },
   "rewrites": [
     {
       "source": "/((?!_vercel/).*)",

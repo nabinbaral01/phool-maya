@@ -206,6 +206,14 @@ CREATE TABLE IF NOT EXISTS hero_slides (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS media (
+  name       TEXT PRIMARY KEY,
+  mime       TEXT NOT NULL,
+  bytes      INTEGER NOT NULL,
+  data       TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS snapshots (
   id         SERIAL PRIMARY KEY,
   reason     TEXT NOT NULL,
@@ -309,12 +317,29 @@ export function ready() {
   return readyPromise;
 }
 
+/**
+ * Bump when the schema or a migration below changes. Serverless platforms
+ * start fresh copies of the server often; when the database already matches
+ * this version, setup is one quick read instead of a dozen statements.
+ */
+const SCHEMA_VERSION = '2026-12-03.1';
+
 async function setup() {
+  try {
+    const row = await get("SELECT value FROM settings WHERE key = 'schema_version'");
+    if (row?.value === SCHEMA_VERSION) return;
+  } catch { /* first run: the settings table does not exist yet */ }
+
   await exec(SCHEMA);
   await seed();
   await migrateCategoryIcons();
   await migrateProductImages();
   await migrateEmDashes();
+  await run(
+    `INSERT INTO settings(key, value) VALUES('schema_version', ?)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+    [SCHEMA_VERSION]
+  );
 }
 
 /**

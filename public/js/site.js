@@ -148,15 +148,15 @@ const bouquet = (p) =>
 /* ------------------------------------------------------------------ */
 
 /*
- * Uploaded photos are straight off a phone, 3–4 MB each. Vercel's image
- * service hands out a resized WebP/AVIF copy instead, a few dozen KB at card
- * size. Widths must be ones listed under "images.sizes" in vercel.json.
+ * Photos are shrunk in the admin panel before upload and stored twice: the
+ * full photo (`/media/abc.webp`, ~300 KB) and a card-size copy
+ * (`/media/abc-sm.webp`, ~40 KB). Lists use the small one; the browser picks
+ * the full one where the slot is big. Both are cached for a year, so no
+ * paid image service is involved.
  */
-const IMG_WIDTHS = [96, 160, 320, 480, 640, 960, 1280, 1920];
-const OPTIMISABLE = /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\//i;
-const canOptimise = (url) =>
-  OPTIMISABLE.test(url) && !/^(localhost|127\.|\[::1\])/.test(location.hostname);
-const resized = (url, w) => `/_vercel/image?url=${encodeURIComponent(url)}&w=${w}&q=75`;
+const isMedia = (url) => /^\/media\/[a-z0-9-]+\.[a-z0-9]+$/i.test(url || '');
+const smallCopy = (url) => url.replace(/\.([a-z0-9]+)$/i, '-sm.$1');
+const SMALL_SLOTS = new Set(['card', 'tile', 'thumb']);
 
 /** Typical rendered width of each photo slot, for the browser to pick a size. */
 const SLOT = {
@@ -175,14 +175,17 @@ const SLOT = {
 function photo(url, { alt = '', slot = 'card', lazy = true, extra = '' } = {}) {
   if (!url) return '';
   const attrs = `alt="${esc(alt)}" decoding="async" ${lazy ? 'loading="lazy"' : 'fetchpriority="high"'} ${extra}`;
-  if (!canOptimise(url)) return `<img src="${esc(url)}" ${attrs}>`;
-  const srcset = IMG_WIDTHS.filter((w) => w <= 1920).map((w) => `${resized(url, w)} ${w}w`).join(', ');
-  return `<img src="${resized(url, 640)}" srcset="${srcset}" sizes="${SLOT[slot] || SLOT.card}"
-    data-orig="${esc(url)}" ${attrs}>`;
+  if (!isMedia(url)) return `<img src="${esc(url)}" ${attrs}>`;
+  const small = smallCopy(url);
+  // Small slots start from the small copy; the browser upgrades to the full
+  // photo on its own if the slot is big on a high-density screen.
+  const src = SMALL_SLOTS.has(slot) ? small : url;
+  return `<img src="${esc(src)}" srcset="${esc(small)} 560w, ${esc(url)} 1600w"
+    sizes="${SLOT[slot] || SLOT.card}" data-orig="${esc(url)}" ${attrs}>`;
 }
 
-// If the image service cannot deliver (for example when testing a copy of the
-// site outside Vercel), show the original file rather than a broken picture.
+// Photos uploaded before card-size copies existed have no small version:
+// show the full photo rather than a broken picture.
 document.addEventListener('error', (e) => {
   const img = e.target;
   if (img?.tagName !== 'IMG' || !img.dataset.orig || img.dataset.fellBack) return;
@@ -1770,12 +1773,8 @@ function paintChrome() {
   // Uploaded logo from Settings; the bundled placeholder otherwise.
   const logoImg = $('.logo-mark img');
   if (logoImg) {
-    const url = s.logo_url || '/img/logo.svg';
-    // The mark shows at about 40px, so ask for a small copy, not the upload.
-    if (canOptimise(url)) {
-      logoImg.dataset.orig = url;
-      logoImg.src = resized(url, 96);
-    } else logoImg.src = url;
+    // Logos are shrunk to 512px at upload, so the stored file is already small.
+    logoImg.src = s.logo_url || '/img/logo.svg';
   }
   $('#footBrand').textContent = s.shop_name;
   $('#footAbout').textContent = t(s.about);

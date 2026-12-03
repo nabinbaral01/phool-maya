@@ -2,30 +2,49 @@
  * Authentication — scrypt password hashing and server-side sessions.
  * Deliberately dependency-free: everything here comes from node:crypto.
  */
-import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { randomBytes, scryptSync, pbkdf2Sync, timingSafeEqual, createHash } from 'node:crypto';
 
+/*
+ * Passwords are stored as PBKDF2-SHA256. Cloudflare's free plan gives each
+ * request about 10 ms of CPU, and the older scrypt setting took ~50 ms, so
+ * logins could be cut off there. Hashes in the old scrypt format still verify
+ * and are re-saved in the new format at the next successful login
+ * (see `needsRehash`), so nobody has to reset a password.
+ */
+const PBKDF2_ITERATIONS = 20000;
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
 export const SESSION_COOKIE = 'fb_admin';
 const SESSION_DAYS = 14;
 
 export function hashPassword(password) {
   const salt = randomBytes(16).toString('hex');
-  const key = scryptSync(password, salt, SCRYPT.keylen, SCRYPT).toString('hex');
-  return { hash: `scrypt$${salt}$${key}` };
+  const key = pbkdf2Sync(password, salt, PBKDF2_ITERATIONS, 32, 'sha256').toString('hex');
+  return { hash: `pbkdf2$${PBKDF2_ITERATIONS}$${salt}$${key}` };
 }
+
+const same = (a, b) => a.length === b.length && timingSafeEqual(a, b);
 
 export function verifyPassword(password, stored) {
   try {
-    const [algo, salt, key] = String(stored).split('$');
-    if (algo !== 'scrypt' || !salt || !key) return false;
-    const candidate = scryptSync(password, salt, SCRYPT.keylen, SCRYPT);
-    const expected = Buffer.from(key, 'hex');
-    if (candidate.length !== expected.length) return false;
-    return timingSafeEqual(candidate, expected);
+    const parts = String(stored).split('$');
+    if (parts[0] === 'pbkdf2') {
+      const [, iter, salt, key] = parts;
+      const expected = Buffer.from(key, 'hex');
+      return same(pbkdf2Sync(password, salt, Number(iter), expected.length, 'sha256'), expected);
+    }
+    if (parts[0] === 'scrypt') {
+      const [, salt, key] = parts;
+      return same(scryptSync(password, salt, SCRYPT.keylen, SCRYPT), Buffer.from(key, 'hex'));
+    }
+    return false;
   } catch {
     return false;
   }
 }
+
+/** True for a hash in an older format that should be replaced after login. */
+export const needsRehash = (stored) =>
+  !String(stored).startsWith(`pbkdf2$${PBKDF2_ITERATIONS}$`);
 
 export const newSessionId = () => randomBytes(32).toString('hex');
 

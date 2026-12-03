@@ -16,7 +16,10 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+// Bundled on Cloudflare there is no file path; ROOT only matters for the local database.
+const ROOT = (() => {
+  try { return dirname(dirname(fileURLToPath(import.meta.url))); } catch { return '/'; }
+})();
 const URL_ = process.env.DATABASE_URL || '';
 export const isRemote = /^postgres(ql)?:\/\//.test(URL_);
 

@@ -15,10 +15,10 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@neondatabase/serverless": "^1.1.0",
-    "@vercel/blob": "^2.8.0"
+    "@neondatabase/serverless": "^1.1.0"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.5.8"
+    "@electric-sql/pglite": "^0.5.8",
+    "wrangler": "^4.170.0"
   }
 }

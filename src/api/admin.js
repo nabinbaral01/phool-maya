@@ -13,7 +13,7 @@ import { ok, fail, readBody, readRawBody, str, numOr, intOr, bool01 } from '../l
 import { saveUpload, deleteUpload, isOwnUpload } from '../storage.js';
 import { takeSnapshot, listSnapshots, readSnapshot } from '../backup.js';
 import {
-  hashPassword, verifyPassword, newSessionId, sessionExpiry,
+  hashPassword, verifyPassword, needsRehash, newSessionId, sessionExpiry,
   serializeCookie, SESSION_COOKIE, SESSION_MAX_AGE
 } from '../auth.js';
 
@@ -322,6 +322,10 @@ export function registerAdminRoutes(router) {
     if (!admin || !verifyPassword(String(b.password || ''), admin.password_hash))
       return fail(res, 401, 'Email or password is not correct.');
 
+    // Move an older, slower hash to the current format while the password is at hand.
+    if (needsRehash(admin.password_hash))
+      await run('UPDATE admins SET password_hash = ? WHERE id = ?', [hashPassword(String(b.password)).hash, admin.id]);
+
     const sid = newSessionId();
     await run(
       'INSERT INTO sessions(id, admin_id, created_at, expires_at, ip, user_agent) VALUES(?,?,?,?,?,?)',
@@ -519,8 +523,10 @@ export function registerAdminRoutes(router) {
     const kind = sniffImage(buf);
     if (!kind) return fail(res, 415, 'That file is not an image we can use. Try a JPG, PNG or WebP.');
 
-    const saved = await saveUpload(buf, kind.ext, kind.mime);
-    await logActivity(req.admin, 'photo_upload', `${Math.round(saved.bytes / 1024)} KB`);
+    // ?small_of=/media/<name> stores this as the card-size copy of that photo.
+    const smallOf = str(req.url_parsed.searchParams.get('small_of'), 200) || undefined;
+    const saved = await saveUpload(buf, kind.ext, kind.mime, { smallOf });
+    if (!smallOf) await logActivity(req.admin, 'photo_upload', `${Math.round(saved.bytes / 1024)} KB`);
     ok(res, { url: saved.url, bytes: saved.bytes, type: kind.mime });
   });
 

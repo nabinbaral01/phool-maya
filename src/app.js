@@ -14,8 +14,13 @@ import { parseCookies, SESSION_COOKIE } from './auth.js';
 import { registerShopRoutes } from './api/shop.js';
 import { registerAdminRoutes } from './api/admin.js';
 import { bouquetDocument, PALETTES } from '../public/js/bouquet.js';
+import { readUpload } from './storage.js';
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+// On Cloudflare the code runs bundled and there is no file path; static files
+// are served by the platform there, so the folder is only needed locally.
+const ROOT = (() => {
+  try { return dirname(dirname(fileURLToPath(import.meta.url))); } catch { return '/'; }
+})();
 export const PUBLIC_DIR = join(ROOT, 'public');
 
 const router = new Router();
@@ -34,6 +39,18 @@ router.get('/img/bouquet.svg', (req, res) => {
   send(res, 200, svg, {
     'Content-Type': 'image/svg+xml; charset=utf-8',
     'Cache-Control': 'public, max-age=86400'
+  });
+});
+
+/* ---- uploaded photos --------------------------------------------- */
+// Names are content hashes, so a given address never changes: browsers and
+// the CDN may keep a copy for a year and never ask again.
+router.get('/media/:name', async (req, res, { params }) => {
+  const file = await readUpload(params.name);
+  if (!file) return fail(res, 404, 'Photo not found');
+  send(res, 200, file.body, {
+    'Content-Type': file.mime,
+    'Cache-Control': 'public, max-age=31536000, s-maxage=31536000, immutable'
   });
 });
 
