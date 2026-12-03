@@ -530,6 +530,60 @@ export function registerAdminRoutes(router) {
     ok(res, { url: saved.url, bytes: saved.bytes, type: kind.mime });
   });
 
+  /*
+   * Copy photos still pointing at the old Vercel Blob store into the shop's
+   * own storage, and repoint products, slides and the logo at the copies.
+   * Done a few at a time: Cloudflare allows ~50 outgoing requests per call,
+   * so the admin panel calls this repeatedly until `remaining` is 0.
+   */
+  router.post('/api/admin/media/import-old', async (req, res) => {
+    const OLD = /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\//i;
+    const products = await all('SELECT id, image_url, images FROM products');
+    const slides = await all('SELECT id, image_url FROM hero_slides');
+    const logo = (await getSettings()).logo_url || '';
+
+    const wanted = new Set();
+    for (const p of products) for (const u of productImages(p)) if (OLD.test(u)) wanted.add(u);
+    for (const s of slides) if (OLD.test(s.image_url)) wanted.add(s.image_url);
+    if (OLD.test(logo)) wanted.add(logo);
+
+    const batch = [...wanted].slice(0, 6);
+    const moved = new Map();
+    let blocked = 0, failed = 0;
+    for (const url of batch) {
+      try {
+        const r = await fetch(url);
+        if (r.status === 403 || r.status === 402) { blocked++; continue; }
+        if (!r.ok) { failed++; continue; }
+        const buf = Buffer.from(await r.arrayBuffer());
+        const kind = sniffImage(buf);
+        if (!kind) { failed++; continue; }
+        moved.set(url, (await saveUpload(buf, kind.ext, kind.mime)).url);
+      } catch { failed++; }
+    }
+
+    if (moved.size) {
+      for (const p of products) {
+        const list = productImages(p);
+        if (!list.some((u) => moved.has(u))) continue;
+        const next = list.map((u) => moved.get(u) || u);
+        await run('UPDATE products SET images = ?, image_url = ? WHERE id = ?',
+          [JSON.stringify(next), next[0] || null, p.id]);
+      }
+      for (const s of slides)
+        if (moved.has(s.image_url)) await run('UPDATE hero_slides SET image_url = ? WHERE id = ?', [moved.get(s.image_url), s.id]);
+      if (moved.has(logo)) await setSetting('logo_url', moved.get(logo));
+      await logActivity(req.admin, 'photo_import', `${moved.size} photos`);
+    }
+
+    ok(res, {
+      copied: moved.size, blocked, failed,
+      // Blocked photos stay in the list, so stop asking once nothing moves.
+      remaining: moved.size ? wanted.size - moved.size : 0,
+      total: wanted.size
+    });
+  });
+
   router.post('/api/admin/upload/delete', async (req, res) => {
     const b = await readBody(req);
     const url = str(b.url, 500);

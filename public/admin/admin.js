@@ -2187,6 +2187,16 @@ async function viewSettings() {
       </div>
     </div>
 
+    <div class="card" style="margin-bottom:20px">
+      <div class="card-head"><div><h3>Photos from the old storage</h3>
+        <div class="cap">Photos uploaded before the move still point to the old Vercel photo storage.
+          This copies them into the shop's own storage and updates every product, slide and the logo.</div></div></div>
+      <div class="card-body">
+        <button class="btn btn-primary" type="button" id="importOld">Copy photos from old storage</button>
+        <span class="help" id="importOldMsg" style="display:block;margin-top:8px"></span>
+      </div>
+    </div>
+
     <form id="settingsForm">
       <div class="grid-2">
         ${SETTING_GROUPS.map(([title, fields]) => `
@@ -2270,6 +2280,32 @@ async function viewSettings() {
     paintLogo();
   };
   paintLogo();
+
+  $('#importOld').onclick = async () => {
+    const btn = $('#importOld');
+    const msg = $('#importOldMsg');
+    btn.disabled = true;
+    let copied = 0, blocked = 0, failed = 0, total = 0;
+    try {
+      // A few photos per request; keep going while photos are still moving.
+      for (let round = 0; round < 40; round++) {
+        msg.textContent = `Copying… ${copied} done so far.`;
+        const r = await api('/api/admin/media/import-old', { method: 'POST' });
+        copied += r.copied; total = Math.max(total, r.total);
+        blocked = r.blocked; failed = r.failed;
+        if (!r.remaining) break;
+      }
+      msg.textContent = blocked
+        ? `${copied} copied. ${total - copied} are still locked by Vercel (its free allowance resets monthly). Try again after the reset, or re-upload those photos.`
+        : total === 0 ? 'Nothing to copy: every photo is already in the new storage.'
+        : `${copied} of ${total} photos copied.${failed ? ` ${failed} could not be read; re-upload those.` : ''}`;
+      if (copied) toast(`${copied} photos moved to the new storage.`);
+    } catch (err) {
+      msg.textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
 
   $('#logoUpload').onclick = () => $('#logoFile').click();
   $('#logoFile').addEventListener('change', async (e) => {
